@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,7 +18,13 @@ def main() -> None:
             "Docling DLA under crops/, and full-page PNGs."
         )
     )
-    parser.add_argument("pdf_path", help="Path to the input PDF.")
+    parser.add_argument("pdf_path", nargs="?", help="Path to the input PDF.")
+    parser.add_argument(
+        "--pdf-path",
+        "--pdf_path",
+        dest="pdf_path_option",
+        help="Path to the input PDF.",
+    )
     parser.add_argument(
         "--output-dir",
         default="data/parsed_pages",
@@ -35,13 +42,16 @@ def main() -> None:
         help="DPI for full-page and crop PNG rendering.",
     )
     args = parser.parse_args()
+    pdf_path = args.pdf_path_option or args.pdf_path
+    if pdf_path is None:
+        parser.error("PDF path is required.")
 
     load_hf_token(PROJECT_ROOT / ".env")
 
-    from .page_processor import process_manual_pages
+    process_manual_pages = import_process_manual_pages()
 
     result = process_manual_pages(
-        pdf_path=args.pdf_path,
+        pdf_path=pdf_path,
         output_dir=args.output_dir,
         page_numbers=parse_page_numbers(args.pages),
         png_dpi=args.png_dpi,
@@ -50,6 +60,16 @@ def main() -> None:
     print(f"Pages processed: {len(result.pages)}")
     for page in result.pages:
         print(f"- page {page.page_number}: {page.page_dir}")
+
+
+def import_process_manual_pages() -> Callable:
+    if __package__:
+        from .page_processor import process_manual_pages
+    else:
+        sys.path.insert(0, str(PROJECT_ROOT))
+        from src.parsing.page_processor import process_manual_pages
+
+    return process_manual_pages
 
 
 def load_hf_token(env_path: Path) -> None:
