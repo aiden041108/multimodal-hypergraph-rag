@@ -1,4 +1,4 @@
-# HyperGraph-Evidence RAG
+# HyperGraph-Evidence RAG: A Dual-Structure Framework for Multimodal Retrieval-Augmented Generation
 
 HyperGraph-Evidence RAG is a research prototype for studying dual-structure
 retrieval-augmented generation over technical PDF manuals.
@@ -13,6 +13,10 @@ better retrieval and grounded answer generation:
 
 This repository is intentionally organized for small, inspectable experiments,
 not production service development.
+
+## Architecture
+
+See [Dual-Structure Architecture](docs/architecture/dual-structured_multimodal_architecture.md).
 
 ## Project Structure
 
