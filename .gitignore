@@ -15,7 +15,7 @@ conda-meta/
 
 # Environment variables & secrets
 .env
-.env.
+.env.*
 *.key
 *.pem
 secrets/
@@ -57,10 +57,17 @@ data/intermediate/
 data/processed/
 data/raw_pdfs/*
 !data/raw_pdfs/.gitkeep
+data/parsed_pages/*
+!data/parsed_pages/.gitkeep
+data/evidence_blocks/*
+!data/evidence_blocks/.gitkeep
+data/hypergraphs/*
+!data/hypergraphs/.gitkeep
 
 # Evaluation artifacts
 experiments/runs/
 experiments/cache/
+citations/
 
 # Temporary files
 tmp/
