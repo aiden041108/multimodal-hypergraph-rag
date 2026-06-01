@@ -1,4 +1,5 @@
 # Python
+__pycache__/
 pycache/
 *.py[cod]
 $py.class
@@ -37,7 +38,8 @@ logs/
 *.log
 
 # Research outputs
-outputs/
+outputs/*
+!outputs/.gitkeep
 results/
 runs/
 checkpoints/
@@ -53,6 +55,8 @@ checkpoints/
 data/raw/
 data/intermediate/
 data/processed/
+data/raw_pdfs/*
+!data/raw_pdfs/.gitkeep
 
 # Evaluation artifacts
 experiments/runs/
