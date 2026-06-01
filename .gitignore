@@ -1,0 +1,78 @@
+# Python
+pycache/
+*.py[cod]
+$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Conda
+.conda/
+conda-meta/
+
+# Environment variables & secrets
+.env
+.env.
+*.key
+*.pem
+secrets/
+credentials/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# VS Code
+.vscode/
+
+# JetBrains
+.idea/
+
+# macOS
+.DS_Store
+
+# Logs
+logs/
+*.log
+
+# Research outputs
+outputs/
+results/
+runs/
+checkpoints/
+
+# Large generated artifacts
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.bin
+
+# Data (raw and generated)
+data/raw/
+data/intermediate/
+data/processed/
+
+# Evaluation artifacts
+experiments/runs/
+experiments/cache/
+
+# Temporary files
+tmp/
+temp/
+.cache/
+
+# OCR / Parsing cache
+.cache_docling/
+.docling_cache/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Keep directory structure
+!data/.gitkeep
+!outputs/.gitkeep
+!experiments/.gitkeep
