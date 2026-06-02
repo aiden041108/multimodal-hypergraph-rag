@@ -12,8 +12,9 @@ The core idea is to represent technical PDF manuals using two complementary data
 
 1. Semantic HyperGraph
    - Captures high-level semantic structure from document text.
-   - Represents entities, components, actions, procedures, causes, conditions, warnings, and troubleshooting relations.
-   - Hyperedges can connect multiple entities and describe procedural, causal, spatial, or functional relationships.
+   - Represents broad semantic nodes and n-ary relations extracted from text.
+   - Hyperedges can connect multiple nodes and describe complete semantic units in natural language.
+   - Keep the schema intentionally simple so ablation studies can show which factors matter.
 
 2. Evidence Blocks
    - Generated from layout-aware document parsing such as Docling DLA.
@@ -43,7 +44,7 @@ PDF
  -> Per-page processing
       ├─ Branch A: Text Extraction
       │    -> LLM-based coarse Semantic HyperGraph construction
-      │    -> Nodes, entities, relations, procedures, causes, conditions, and warnings
+      │    -> Nodes and natural-language n-ary hyperedges
       │
       └─ Branch B: Docling/DLA Parsing
            -> Layout-aware Evidence Block construction
@@ -93,7 +94,83 @@ Avoid:
 
 A HyperGraph should include:
 
-json {   "nodes": [     {       "id": "entity_id",       "name": "entity name",       "type": "component | error | action | condition | warning | procedure | concept | location | parameter",       "aliases": [],       "description": "",       "source_pages": []     }   ],   "hyperedges": [     {       "id": "hyperedge_id",       "type": "procedure | causal | conditional | spatial | functional | troubleshooting | warning | reference",       "nodes": [],       "description": "",       "conditions": [],       "actions": [],       "expected_result": "",       "evidence_block_ids": [],       "confidence": 0.0     }   ] } 
+```json
+{
+  "document_id": "document_id",
+  "nodes": [
+    {
+      "id": "n_000001",
+      "name": "canonical node name",
+      "type": "entity | concept | event | property | value | context",
+      "aliases": ["alternate spelling or abbreviation"],
+      "description": "short node description",
+      "pages": [1],
+      "score": 0.0
+    }
+  ],
+  "hyperedges": [
+    {
+      "id": "h_000001",
+      "type": "relation | definition | causal | conditional | procedural | comparative | temporal | spatial | reference | evidence",
+      "description": "complete semantic unit expressed as a natural-language n-ary relation",
+      "nodes": ["n_000001", "n_000002"],
+      "pages": [1],
+      "score": 0.0
+    }
+  ]
+}
+```
+
+Keep the HyperGraph schema minimal. Avoid adding procedural subfields such as
+`conditions`, `actions`, `expected_result`, detailed metadata, or Evidence Block
+links during the text-only HyperGraph construction stage. Add Evidence Block
+links only after the Evidence Block construction/enrichment stage exists.
+
+### Current HyperGraph Construction State
+
+The current implementation in `src/hypergraph` builds a text-only Semantic
+HyperGraph from `data/parsed_pages/{document_dir}/page_*/text.txt`.
+
+Current AS-IS behavior:
+
+- processes each page text with one LLM call;
+- extracts semantic hyperedges and their participating nodes;
+- writes raw page-level LLM outputs under `raw_extractions/`;
+- merges nodes deterministically using normalized names and aliases;
+- writes a simple `semantic_hypergraph.json`, a bipartite incidence view,
+  vector-record inputs, and a readable Markdown file.
+
+Important current limitation:
+
+- Page-level extraction is still mostly independent. The builder does not yet
+  retrieve existing graph nodes/hyperedges before prompting the LLM.
+- This can produce duplicated nodes when the same real-world entity is written
+  differently across pages, for example `Line01`, `Line 01`, and `L01`.
+- The current deterministic alias/name merge handles simple surface variants,
+  but it is not a full cross-page node canonicalization method.
+- `entity_vector_records.json` and `hyperedge_vector_records.json` are only
+  prepared embedding inputs. They do not mean vector search is already being
+  performed.
+
+Next intended TODO:
+
+- Build retrieval-guided incremental HyperGraph construction.
+- Before extracting a new page, search existing graph nodes and hyperedges using
+  BAAI/bge-m3 embeddings plus lexical/code matching.
+- Provide candidate existing nodes to the LLM prompt.
+- Let the LLM choose whether each extracted node reuses an existing candidate
+  or creates a new node.
+- Validate that any reused node id came from the candidate set.
+- Keep this as a one-pass-per-page construction method. Do not add a second LLM
+  canonicalization pass as the default pipeline.
+
+Useful ablation settings:
+
+- page-independent extraction with exact name/type merge;
+- plus deterministic alias/code merge;
+- plus retrieval-guided candidate nodes;
+- plus retrieval-guided candidate nodes and hyperedges;
+- optional LLM-based canonicalization as an oracle or upper-bound experiment.
 
 ### Evidence Block
 
@@ -176,6 +253,18 @@ Write code that is:
 - easy to run on a small sample.
 
 Do not optimize for production unless explicitly requested.
+
+### Environment Assumptions
+
+Keep research code simple by assuming the intended environment described in
+README.md is installed.
+
+Do not add complex dependency fallbacks, hidden optional modes, or wrapper
+functions whose main purpose is to soften missing-environment errors.
+
+If a required package, file, parser, or runtime condition is missing, let the
+normal Python error surface clearly. Document the required environment instead
+of encoding broad defensive behavior in the research code.
 
 ## Interaction Style
 
