@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import List, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,7 +47,7 @@ def main() -> None:
 
     load_hf_token(PROJECT_ROOT / ".env")
 
-    process_manual_pages = import_process_manual_pages()
+    from .page_processor import process_manual_pages
 
     result = process_manual_pages(
         pdf_path=pdf_path,
@@ -60,16 +59,6 @@ def main() -> None:
     print(f"Pages processed: {len(result.pages)}")
     for page in result.pages:
         print(f"- page {page.page_number}: {page.page_dir}")
-
-
-def import_process_manual_pages() -> Callable:
-    if __package__:
-        from .page_processor import process_manual_pages
-    else:
-        sys.path.insert(0, str(PROJECT_ROOT))
-        from src.parsing.page_processor import process_manual_pages
-
-    return process_manual_pages
 
 
 def load_hf_token(env_path: Path) -> None:
