@@ -6,19 +6,18 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Set
 
 from .llm import extract_hypergraph_fragment
 from .models import (
     HYPEREDGE_TYPES,
-    NODE_TYPES,
     HyperEdge,
     HyperGraphNode,
     SemanticHyperGraph,
 )
 from .source import PageText, load_page_texts
 
-NodeIndex = Dict[Tuple[str, str], str]
+NodeIndex = Dict[str, str]
 
 
 def build_hypergraph_from_parsed_pages(
@@ -142,19 +141,14 @@ def _node_from_extracted_data(
     data: Dict[str, Any],
     page: PageText,
 ) -> HyperGraphNode:
-    node_type = data["type"]
-    if node_type not in NODE_TYPES:
-        raise ValueError(f"Unsupported node type from LLM: {node_type}")
-
     name = _clean_text(data["name"])
     aliases = _clean_aliases(data.get("aliases", []), name)
     score = _normalize_score(data.get("score", 0.0))
 
-    existing = _find_existing_node(graph, node_index, node_type, name, aliases)
+    existing = _find_existing_node(graph, node_index, name, aliases)
     incoming = HyperGraphNode(
         id=existing.id if existing else _next_node_id(graph),
         name=name,
-        type=node_type,
         aliases=aliases,
         description=_clean_text(data.get("description", "")),
         pages=[page.page_number],
@@ -194,11 +188,10 @@ def _edge_from_extracted_data(
 def _find_existing_node(
     graph: SemanticHyperGraph,
     node_index: NodeIndex,
-    node_type: str,
     name: str,
     aliases: List[str],
 ) -> HyperGraphNode | None:
-    for key in _node_keys(node_type, [name, *aliases]):
+    for key in _node_keys([name, *aliases]):
         node_id = node_index.get(key)
         if node_id is None:
             continue
@@ -224,15 +217,15 @@ def _merge_node(existing: HyperGraphNode, incoming: HyperGraphNode) -> None:
 
 
 def _index_node(node_index: NodeIndex, node: HyperGraphNode) -> None:
-    for key in _node_keys(node.type, [node.name, *node.aliases]):
+    for key in _node_keys([node.name, *node.aliases]):
         node_index.setdefault(key, node.id)
 
 
-def _node_keys(node_type: str, names: List[str]) -> Set[Tuple[str, str]]:
+def _node_keys(names: List[str]) -> Set[str]:
     keys = set()
     for name in names:
         for surface in _canonical_surfaces(name):
-            keys.add((node_type, surface))
+            keys.add(surface)
     return keys
 
 
@@ -240,22 +233,7 @@ def _canonical_surfaces(value: str) -> Set[str]:
     compact = re.sub(r"[^a-zA-Z0-9]+", "", value).lower()
     if not compact:
         return set()
-
-    surfaces = {compact}
-    match = re.fullmatch(r"([a-z]+)(\d+)", compact)
-    if match is None:
-        return surfaces
-
-    prefix, digits = match.groups()
-    normalized_digits = str(int(digits))
-    surfaces.add(f"{prefix}{normalized_digits}")
-
-    if prefix == "line":
-        surfaces.add(f"l{normalized_digits}")
-    elif prefix == "l":
-        surfaces.add(f"line{normalized_digits}")
-
-    return surfaces
+    return {compact}
 
 
 def _clean_text(value: Any) -> str:

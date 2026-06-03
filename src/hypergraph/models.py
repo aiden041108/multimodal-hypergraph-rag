@@ -7,21 +7,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
 
-
-# Edit this dictionary when changing the node role schema used by the LLM.
-# Keys are the only allowed node types. Values are shown in the extraction
-# prompt as short guidance for each type.
-NODE_TYPE_GUIDE = {
-    "entity": "identifiable object, actor, system, material, organization, or source",
-    "concept": "abstract idea, category, theory, method, or domain concept",
-    "event": "action, process, occurrence, procedure, or state change",
-    "property": "condition, state, quality, constraint, or descriptive attribute",
-    "value": "number, measurement, code, label, threshold, or explicit parameter value",
-    "context": "scope, time, place, section, situation, or other framing information",
-}
-
-NODE_TYPES = set(NODE_TYPE_GUIDE)
-
 HYPEREDGE_TYPES = {
     "causal",
     "comparative",
@@ -40,7 +25,6 @@ HYPEREDGE_TYPES = {
 class HyperGraphNode:
     id: str
     name: str
-    type: str
     aliases: List[str] = field(default_factory=list)
     description: str = ""
     pages: List[int] = field(default_factory=list)
@@ -51,7 +35,6 @@ class HyperGraphNode:
         return cls(
             id=data["id"],
             name=data["name"],
-            type=data["type"],
             aliases=list(data.get("aliases", [])),
             description=data.get("description", ""),
             pages=list(data.get("pages", [])),
@@ -63,8 +46,6 @@ class HyperGraphNode:
             raise ValueError("Node id must not be empty.")
         if not self.name:
             raise ValueError(f"Node '{self.id}' must have a name.")
-        if self.type not in NODE_TYPES:
-            raise ValueError(f"Unsupported node type for '{self.id}': {self.type}")
         if any(page < 1 for page in self.pages):
             raise ValueError(f"Node '{self.id}' has invalid page numbers.")
         if not 0.0 <= self.score <= 1.0:
@@ -172,7 +153,6 @@ class SemanticHyperGraph:
                     "id": node.id,
                     "text": _entity_embedding_text(node),
                     "name": node.name,
-                    "type": node.type,
                     "aliases": node.aliases,
                     "pages": node.pages,
                     "score": node.score,
@@ -287,7 +267,6 @@ class SemanticHyperGraph:
 def _entity_embedding_text(node: HyperGraphNode) -> str:
     parts = [
         f"Name: {node.name}",
-        f"Type: {node.type}",
     ]
     if node.aliases:
         parts.append(f"Aliases: {', '.join(node.aliases)}")
@@ -326,5 +305,5 @@ def _readable_edge_nodes(
         if node is None:
             labels.append(node_id)
         else:
-            labels.append(f"{node.name} ({node.type})")
+            labels.append(node.name)
     return "; ".join(labels)

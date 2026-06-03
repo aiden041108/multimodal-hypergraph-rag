@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from .models import HYPEREDGE_TYPES, NODE_TYPE_GUIDE, NODE_TYPES
+from .models import HYPEREDGE_TYPES
 
 
 SYSTEM_PROMPT = """You extract Semantic HyperGraphs from domain documents.
 
 Represent important, complete knowledge fragments as hyperedges. A hyperedge
-should describe one n-ary relational fact in natural language and connect every
-entity needed to understand that fact.
+should describe one n-ary relational fact, requirement, rule, condition, or
+procedure in natural language and connect every reusable node needed to
+understand that fact.
 
-Use broad node roles that work across domains. The type should only help with
-inspection and retrieval, not become a domain-specific ontology. Prefer concise,
+Nodes are reusable participants or anchors, not complete claims. Prefer concise,
 human-readable names and avoid over-fragmenting minor details.
 
 Return only valid JSON.
@@ -20,11 +20,6 @@ Return only valid JSON.
 
 
 def build_extraction_prompt(page_number: int, source_id: str, text: str) -> str:
-    node_types = " | ".join(sorted(NODE_TYPES))
-    node_type_guide = "\n".join(
-        f"- {node_type}: {guide}"
-        for node_type, guide in NODE_TYPE_GUIDE.items()
-    )
     hyperedge_types = " | ".join(sorted(HYPEREDGE_TYPES))
 
     return f"""Extract a concise Semantic HyperGraph fragment from this extracted document text.
@@ -38,11 +33,18 @@ Read the full provided text before extracting. Build hyperedges from complete
 semantic units rather than isolated sentences or line fragments. Use nearby
 context to decide where each semantic unit starts and ends.
 
-Allowed node types:
-{node_types}
-
-Node type guide:
-{node_type_guide}
+Node vs hyperedge boundary:
+- Put complete claims, requirements, rules, conditions, procedures, and
+  cause-effect statements in the hyperedge description.
+- Use nodes only for short reusable participants or anchors inside that
+  description: objects, systems, named concepts, actions, properties, values,
+  contexts, or states that may appear again elsewhere.
+- Do not create a node whose name is just the whole relation with words such as
+  requirement, rule, condition, effect, result, relationship, or dependency.
+- Bad node: "reactor temperature rise requirement".
+- Better hyperedge description: "Continued operation requires the reactor
+  temperature to rise during warmup."
+- Better nodes: "continued operation", "reactor", "temperature rise", "warmup".
 
 Allowed hyperedge types:
 {hyperedge_types}
@@ -57,7 +59,6 @@ Output JSON schema:
       "nodes": [
         {{
           "name": "short entity name",
-          "type": "one allowed node type",
           "aliases": ["alternate surface form"],
           "description": "short entity description",
           "score": 0.0
@@ -72,6 +73,8 @@ Rules:
 - Every hyperedge must connect at least two nodes.
 - Prefer fewer, higher-quality hyperedges over many tiny facts.
 - Keep node names canonical, short, and reusable across pages.
+- If a phrase can stand alone as a full assertion, make it a hyperedge
+  description, not a node.
 - Put alternate spellings, abbreviations, and code-like variants in aliases.
 - Use hyperedge score in the range 0.0 to 1.0 as the normalized completeness
   score of the semantic unit.

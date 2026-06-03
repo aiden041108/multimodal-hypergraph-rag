@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 from litellm import completion
 
-from .models import HYPEREDGE_TYPES, NODE_TYPES
+from .models import HYPEREDGE_TYPES
 from .prompts import SYSTEM_PROMPT, build_extraction_prompt
 
 
@@ -112,10 +112,6 @@ def _hypergraph_response_format() -> Dict[str, Any]:
                                         "additionalProperties": False,
                                         "properties": {
                                             "name": {"type": "string"},
-                                            "type": {
-                                                "type": "string",
-                                                "enum": sorted(NODE_TYPES),
-                                            },
                                             "aliases": {
                                                 "type": "array",
                                                 "items": {"type": "string"},
@@ -129,7 +125,6 @@ def _hypergraph_response_format() -> Dict[str, Any]:
                                         },
                                         "required": [
                                             "name",
-                                            "type",
                                             "aliases",
                                             "description",
                                             "score",

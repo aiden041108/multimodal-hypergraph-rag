@@ -2,8 +2,6 @@
 
 from .models import (
     HYPEREDGE_TYPES,
-    NODE_TYPE_GUIDE,
-    NODE_TYPES,
     HyperEdge,
     HyperGraphNode,
     SemanticHyperGraph,
@@ -11,8 +9,6 @@ from .models import (
 
 __all__ = [
     "HYPEREDGE_TYPES",
-    "NODE_TYPE_GUIDE",
-    "NODE_TYPES",
     "HyperEdge",
     "HyperGraphNode",
     "SemanticHyperGraph",

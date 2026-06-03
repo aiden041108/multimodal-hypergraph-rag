@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 from pathlib import Path
 from typing import Optional
 
@@ -37,23 +36,14 @@ def main() -> None:
     if not parsed_dir.exists():
         parser.error(f"Parsed document directory not found: {parsed_dir}")
 
-    build_hypergraph_from_parsed_pages = import_builder()
+    from .builder import build_hypergraph_from_parsed_pages
+
     graph_path = build_hypergraph_from_parsed_pages(
         parsed_dir=parsed_dir,
         output_dir=HYPERGRAPHS_ROOT,
         model=model,
     )
     print(f"Wrote Semantic HyperGraph: {graph_path}")
-
-
-def import_builder():
-    if __package__:
-        from .builder import build_hypergraph_from_parsed_pages
-    else:
-        sys.path.insert(0, str(PROJECT_ROOT))
-        from src.hypergraph.builder import build_hypergraph_from_parsed_pages
-
-    return build_hypergraph_from_parsed_pages
 
 
 def load_dotenv(env_path: Path) -> None:
