@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
-import os
 from typing import Any, Dict
 
-from litellm import completion
+from src.llm_runtime import call_litellm_json, supports_temperature_zero
 
 from .models import HYPEREDGE_TYPES
 from .prompts import SYSTEM_PROMPT, build_extraction_prompt
@@ -17,6 +15,7 @@ def extract_hypergraph_fragment(
     page_number: int,
     source_id: str,
     model: str,
+    retrieval_context: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     request: Dict[str, Any] = {
         "model": model,
@@ -29,53 +28,24 @@ def extract_hypergraph_fragment(
                     page_number=page_number,
                     source_id=source_id,
                     text=text,
+                    retrieval_context=retrieval_context,
                 ),
             },
         ],
     }
-    if _supports_temperature_zero(model):
+    if supports_temperature_zero(model):
         request["temperature"] = 0
 
-    api_base = _first_env("LITELLM_BASE_URL", "LITELLM_API_BASE", "OPENAI_API_BASE")
-    api_key = _first_env("LITELLM_API_KEY", "OPENAI_API_KEY")
-    if api_base:
-        request["model"] = _openai_compatible_proxy_model(model)
-        request["api_base"] = api_base.rstrip("/")
-    if api_key:
-        request["api_key"] = api_key
-
-    response = completion(**request)
-    content = response.choices[0].message.content
-    if not content or not content.strip():
-        raise ValueError(f"LLM returned empty content for source {source_id}.")
-    return json.loads(content)
-
-
-def _first_env(*names: str) -> str | None:
-    for name in names:
-        value = os.environ.get(name)
-        if value:
-            return value
-    return None
-
-
-def _supports_temperature_zero(model: str) -> bool:
-    normalized = model.lower()
-    fixed_temperature_prefixes = (
-        "openai/gpt-5",
-        "gpt-5",
-        "openai/o",
-        "o3",
-        "o4",
-        "deepseek.r1",
+    return call_litellm_json(
+        request,
+        stage="hypergraph_extraction",
+        context={
+            "item_id": source_id,
+            "source_id": source_id,
+            "page_number": page_number,
+            "model": model,
+        },
     )
-    return not normalized.startswith(fixed_temperature_prefixes)
-
-
-def _openai_compatible_proxy_model(model: str) -> str:
-    if model.startswith("openai/openai/"):
-        return model
-    return f"openai/{model}"
 
 
 def _hypergraph_response_format() -> Dict[str, Any]:
@@ -117,6 +87,7 @@ def _hypergraph_response_format() -> Dict[str, Any]:
                                                 "items": {"type": "string"},
                                             },
                                             "description": {"type": "string"},
+                                            "reuse_node_id": {"type": "string"},
                                             "score": {
                                                 "type": "number",
                                                 "minimum": 0.0,
@@ -127,6 +98,7 @@ def _hypergraph_response_format() -> Dict[str, Any]:
                                             "name",
                                             "aliases",
                                             "description",
+                                            "reuse_node_id",
                                             "score",
                                         ],
                                     },

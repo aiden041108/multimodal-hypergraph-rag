@@ -25,6 +25,11 @@ def main() -> None:
         default=None,
         help="LiteLLM model name. If omitted, LITELLM_MODEL is used.",
     )
+    parser.add_argument(
+        "--embedding-model",
+        default=None,
+        help="Embedding model for retrieval-guided node reuse. If omitted, EMBEDDING_MODEL is used.",
+    )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -42,6 +47,7 @@ def main() -> None:
         parsed_dir=parsed_dir,
         output_dir=HYPERGRAPHS_ROOT,
         model=model,
+        embedding_model=args.embedding_model or os.environ.get("EMBEDDING_MODEL"),
     )
     print(f"Wrote Semantic HyperGraph: {graph_path}")
 

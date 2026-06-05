@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Set
+
+from src.retrieval import NanoVectorStore, retrieve
+from src.run_report import RunReport
 
 from .llm import extract_hypergraph_fragment
 from .models import (
@@ -24,35 +28,71 @@ def build_hypergraph_from_parsed_pages(
     parsed_dir: str | Path,
     output_dir: str | Path,
     model: str,
+    embedding_model: str | None = None,
 ) -> Path:
     parsed_root = Path(parsed_dir)
     document_id = parsed_root.name
     output_root = Path(output_dir) / document_id
     raw_output_dir = _prepare_raw_output_dir(output_root)
+    report = RunReport(output_root, "Semantic HyperGraph Construction")
 
     pages = load_page_texts(parsed_root)
     graph = SemanticHyperGraph(document_id=document_id)
     node_index: NodeIndex = {}
+    vector_store = _make_vector_store(
+        document_id=document_id,
+        output_root=output_root,
+        embedding_model=embedding_model or os.environ.get("EMBEDDING_MODEL", "BAAI/bge-m3"),
+    )
 
     print(
         f"Building Semantic HyperGraph: document={document_id}, "
-        f"pages={len(pages)}, model={model}",
+        f"pages={len(pages)}, model={model}, retrieval=nano",
         flush=True,
     )
 
     for page_index, page in enumerate(pages, start=1):
         started_at = time.monotonic()
+        retrieval_context = _retrieve_existing_context(
+            graph=graph,
+            vector_store=vector_store,
+            page=page,
+        )
+        candidate_node_ids = {
+            node["node_id"] for node in (retrieval_context or {}).get("nodes", [])
+        }
         print(
             f"[{page_index}/{len(pages)}] {page.id}: "
-            f"calling LLM ({len(page.text):,} chars)",
+            f"calling LLM ({len(page.text):,} chars, "
+            f"candidate_nodes={len(candidate_node_ids)})",
             flush=True,
         )
-        extraction = extract_hypergraph_fragment(
-            text=page.text,
-            page_number=page.page_number,
-            source_id=page.id,
-            model=model,
-        )
+        try:
+            extraction = extract_hypergraph_fragment(
+                text=page.text,
+                page_number=page.page_number,
+                source_id=page.id,
+                model=model,
+                retrieval_context=retrieval_context,
+            )
+        except Exception as error:
+            elapsed = time.monotonic() - started_at
+            print(
+                f"[{page_index}/{len(pages)}] {page.id}: "
+                f"LLM failed after {elapsed:.1f}s; page skipped",
+                flush=True,
+            )
+            report.error(
+                stage="hypergraph_extraction",
+                item_id=page.id,
+                error=error,
+                handled=True,
+                page_number=page.page_number,
+                elapsed_seconds=round(elapsed, 3),
+            )
+            _write_raw_extraction_error(raw_output_dir, page, error)
+            continue
+
         elapsed = time.monotonic() - started_at
         extracted_hyperedges = extraction.get("hyperedges", [])
         extracted_count = (
@@ -69,15 +109,74 @@ def build_hypergraph_from_parsed_pages(
         node_count_before = len(graph.nodes)
         edge_count_before = len(graph.hyperedges)
         _write_raw_extraction(raw_output_dir, page, extraction)
-        _merge_extraction_into_graph(graph, page, extraction, node_index)
+        try:
+            warnings = _merge_extraction_into_graph(
+                graph,
+                page,
+                extraction,
+                node_index,
+                candidate_node_ids,
+                vector_store,
+            )
+        except Exception as error:
+            print(
+                f"[{page_index}/{len(pages)}] {page.id}: "
+                "merge failed; page extraction saved but skipped",
+                flush=True,
+            )
+            report.error(
+                stage="hypergraph_merge",
+                item_id=page.id,
+                error=error,
+                handled=True,
+                page_number=page.page_number,
+            )
+            continue
+        for warning in warnings:
+            warning_details = dict(warning)
+            warning_message = warning_details.pop("message")
+            report.warning(
+                stage="hypergraph_merge",
+                item_id=page.id,
+                message=warning_message,
+                page_number=page.page_number,
+                **warning_details,
+            )
         print(
             f"[{page_index}/{len(pages)}] {page.id}: "
             f"graph nodes {node_count_before}->{len(graph.nodes)}, "
             f"hyperedges {edge_count_before}->{len(graph.hyperedges)}",
             flush=True,
         )
+        report.success(
+            stage="hypergraph_extraction",
+            item_id=page.id,
+            message="Page extracted and merged.",
+            page_number=page.page_number,
+            elapsed_seconds=round(elapsed, 3),
+            hyperedges_returned=extracted_count,
+            nodes_added=len(graph.nodes) - node_count_before,
+            hyperedges_added=len(graph.hyperedges) - edge_count_before,
+            retrieved_candidate_nodes=len(candidate_node_ids),
+            retrieved_candidate_hyperedges=len(
+                (retrieval_context or {}).get("hyperedges", [])
+            ),
+            warnings=len(warnings),
+        )
 
-    graph.validate()
+    try:
+        graph.validate()
+    except Exception as error:
+        report.error(
+            stage="hypergraph_validation",
+            item_id=document_id,
+            error=error,
+            handled=False,
+            nodes=len(graph.nodes),
+            hyperedges=len(graph.hyperedges),
+        )
+        report.write_summary()
+        raise
 
     print(f"Writing outputs under: {output_root}", flush=True)
 
@@ -93,6 +192,8 @@ def build_hypergraph_from_parsed_pages(
     hyperedge_vector_records_path = output_root / "hyperedge_vector_records.json"
     _write_json(graph.to_hyperedge_vector_records_dict(), hyperedge_vector_records_path)
 
+    vector_store.write_artifacts(graph.to_dict(), output_root / "vdb")
+
     readable_path = output_root / "readable_hypergraph.md"
     _write_text(graph.to_readable_markdown(), readable_path)
 
@@ -100,6 +201,7 @@ def build_hypergraph_from_parsed_pages(
         f"Done: nodes={len(graph.nodes)}, hyperedges={len(graph.hyperedges)}",
         flush=True,
     )
+    report.write_summary()
 
     return graph_path
 
@@ -109,30 +211,99 @@ def _merge_extraction_into_graph(
     page: PageText,
     extraction: Dict[str, Any],
     node_index: NodeIndex,
-) -> None:
+    candidate_node_ids: Set[str],
+    vector_store: Any | None = None,
+) -> List[Dict[str, Any]]:
+    warnings: List[Dict[str, Any]] = []
     hyperedges = extraction.get("hyperedges", [])
     if not isinstance(hyperedges, list):
         raise ValueError(f"Extraction for {page.id} must contain a hyperedges list.")
 
-    for item in hyperedges:
+    for edge_index, item in enumerate(hyperedges):
+        if not isinstance(item, dict):
+            warnings.append(
+                {
+                    "edge_index": edge_index,
+                    "message": "Skipped non-object hyperedge item.",
+                    "value_type": type(item).__name__,
+                }
+            )
+            continue
+
+        node_items = item.get("nodes", [])
+        if not isinstance(node_items, list):
+            warnings.append(
+                {
+                    "edge_index": edge_index,
+                    "message": "Skipped hyperedge with non-list nodes.",
+                    "value_type": type(node_items).__name__,
+                }
+            )
+            continue
+
         edge_nodes = []
         seen_node_ids = set()
-        for node_data in item.get("nodes", []):
-            node = _node_from_extracted_data(graph, node_index, node_data, page)
+        for node_index_value, node_data in enumerate(node_items):
+            if not isinstance(node_data, dict) or not _clean_text(node_data.get("name", "")):
+                warnings.append(
+                    {
+                        "edge_index": edge_index,
+                        "node_index": node_index_value,
+                        "message": "Skipped invalid node item.",
+                    }
+                )
+                continue
+            reuse_node_id = _clean_text(node_data.get("reuse_node_id", ""))
+            if reuse_node_id and reuse_node_id not in candidate_node_ids:
+                warnings.append(
+                    {
+                        "edge_index": edge_index,
+                        "node_index": node_index_value,
+                        "message": "Ignored reuse_node_id outside retrieved candidates.",
+                        "reuse_node_id": reuse_node_id,
+                    }
+                )
+            node = _node_from_extracted_data(
+                graph,
+                node_index,
+                node_data,
+                page,
+                candidate_node_ids,
+                vector_store,
+            )
             if node.id not in seen_node_ids:
                 edge_nodes.append(node.id)
                 seen_node_ids.add(node.id)
 
         if len(edge_nodes) < 2:
+            warnings.append(
+                {
+                    "edge_index": edge_index,
+                    "message": "Skipped hyperedge with fewer than two valid nodes.",
+                }
+            )
             continue
 
-        edge = _edge_from_extracted_data(
-            graph=graph,
-            data=item,
-            page=page,
-            node_ids=edge_nodes,
-        )
+        try:
+            edge = _edge_from_extracted_data(
+                graph=graph,
+                data=item,
+                page=page,
+                node_ids=edge_nodes,
+            )
+        except Exception as error:
+            warnings.append(
+                {
+                    "edge_index": edge_index,
+                    "message": "Skipped invalid hyperedge.",
+                    "error": str(error),
+                }
+            )
+            continue
         graph.add_hyperedge(edge)
+        if vector_store is not None:
+            vector_store.upsert_hyperedge(_edge_dict(edge))
+    return warnings
 
 
 def _node_from_extracted_data(
@@ -140,12 +311,19 @@ def _node_from_extracted_data(
     node_index: NodeIndex,
     data: Dict[str, Any],
     page: PageText,
+    candidate_node_ids: Set[str],
+    vector_store: Any | None = None,
 ) -> HyperGraphNode:
     name = _clean_text(data["name"])
     aliases = _clean_aliases(data.get("aliases", []), name)
     score = _normalize_score(data.get("score", 0.0))
 
-    existing = _find_existing_node(graph, node_index, name, aliases)
+    reuse_node_id = _clean_text(data.get("reuse_node_id", ""))
+    existing = None
+    if reuse_node_id and reuse_node_id in candidate_node_ids:
+        existing = graph.get_node(reuse_node_id)
+    if existing is None:
+        existing = _find_existing_node(graph, node_index, name, aliases)
     incoming = HyperGraphNode(
         id=existing.id if existing else _next_node_id(graph),
         name=name,
@@ -158,11 +336,77 @@ def _node_from_extracted_data(
     if existing is None:
         graph.add_node(incoming)
         _index_node(node_index, incoming)
+        if vector_store is not None:
+            vector_store.upsert_node(_node_dict(incoming))
         return incoming
 
     _merge_node(existing, incoming)
     _index_node(node_index, existing)
+    if vector_store is not None:
+        vector_store.upsert_node(_node_dict(existing))
     return existing
+
+
+def _retrieve_existing_context(
+    *,
+    graph: SemanticHyperGraph,
+    vector_store: Any,
+    page: PageText,
+) -> Dict[str, Any] | None:
+    if not graph.nodes:
+        return None
+    return retrieve(
+        query=_retrieval_query_text(page.text),
+        graph=graph.to_dict(),
+        vector_store=vector_store,
+        top_nodes_per_entity=8,
+        node_score_threshold=0.3,
+        top_seed_nodes=20,
+        top_hyperedges=6,
+        max_expanded_hyperedges=16,
+        max_expanded_nodes=24,
+    )
+
+
+def _retrieval_query_text(text: str) -> str:
+    return text[:4000]
+
+
+def _make_vector_store(
+    *,
+    document_id: str,
+    output_root: Path,
+    embedding_model: str,
+) -> Any:
+    store = NanoVectorStore.create_for_document(
+        document_id=document_id,
+        artifact_dir=output_root / "vdb",
+        embedding_model=embedding_model,
+    )
+    store.reset_document()
+    return store
+
+
+def _node_dict(node: HyperGraphNode) -> Dict[str, Any]:
+    return {
+        "id": node.id,
+        "name": node.name,
+        "aliases": node.aliases,
+        "description": node.description,
+        "pages": node.pages,
+        "score": node.score,
+    }
+
+
+def _edge_dict(edge: HyperEdge) -> Dict[str, Any]:
+    return {
+        "id": edge.id,
+        "type": edge.type,
+        "description": edge.description,
+        "nodes": edge.nodes,
+        "pages": edge.pages,
+        "score": edge.score,
+    }
 
 
 def _edge_from_extracted_data(
@@ -286,6 +530,26 @@ def _write_raw_extraction(
     return path
 
 
+def _write_raw_extraction_error(
+    output_dir: Path,
+    page: PageText,
+    error: Exception,
+) -> Path:
+    path = output_dir / f"{page.id}.error.json"
+    payload = {
+        "page_id": page.id,
+        "page_number": page.page_number,
+        "source_text_path": str(page.text_path),
+        "status": "error",
+        "error_type": type(error).__name__,
+        "error": str(error),
+    }
+    if hasattr(error, "to_dict"):
+        payload["llm_error"] = error.to_dict()  # type: ignore[attr-defined]
+    _write_json(payload, path)
+    return path
+
+
 def _write_json(payload: Dict[str, Any], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
@@ -308,7 +572,10 @@ def _prepare_raw_output_dir(output_root: Path) -> Path:
 
 
 def _normalize_score(value: Any) -> float:
-    score = float(value)
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return 0.0
     if score > 1.0:
         score = score / 10.0 if score <= 10.0 else score / 100.0
     return max(0.0, min(score, 1.0))

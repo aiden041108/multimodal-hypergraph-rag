@@ -120,6 +120,8 @@ class SemanticHyperGraph:
     def to_bipartite_dict(self) -> Dict[str, Any]:
         graph_nodes: List[Dict[str, Any]] = []
         graph_edges = []
+        node_to_hyperedges: Dict[str, List[str]] = {node.id: [] for node in self.nodes}
+        hyperedge_to_nodes: Dict[str, List[str]] = {}
 
         for node in self.nodes:
             payload = asdict(node)
@@ -130,11 +132,13 @@ class SemanticHyperGraph:
             payload = asdict(edge)
             payload["kind"] = "hyperedge"
             graph_nodes.append(payload)
+            hyperedge_to_nodes[edge.id] = list(edge.nodes)
             for node_id in edge.nodes:
+                node_to_hyperedges.setdefault(node_id, []).append(edge.id)
                 graph_edges.append(
                     {
-                        "source": edge.id,
-                        "target": node_id,
+                        "source": node_id,
+                        "target": edge.id,
                         "type": "incidence",
                     }
                 )
@@ -143,6 +147,8 @@ class SemanticHyperGraph:
             "document_id": self.document_id,
             "nodes": graph_nodes,
             "edges": graph_edges,
+            "node_to_hyperedges": node_to_hyperedges,
+            "hyperedge_to_nodes": hyperedge_to_nodes,
         }
 
     def to_entity_vector_records_dict(self) -> Dict[str, Any]:
@@ -265,18 +271,11 @@ class SemanticHyperGraph:
 
 
 def _entity_embedding_text(node: HyperGraphNode) -> str:
-    parts = [
-        f"Name: {node.name}",
-    ]
-    if node.aliases:
-        parts.append(f"Aliases: {', '.join(node.aliases)}")
-    if node.description:
-        parts.append(f"Description: {node.description}")
-    return "\n".join(parts)
+    return node.name
 
 
 def _hyperedge_embedding_text(edge: HyperEdge) -> str:
-    return f"Type: {edge.type}\nDescription: {edge.description}"
+    return edge.description
 
 
 def _readable_edge_lines(
