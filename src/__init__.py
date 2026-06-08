@@ -1,2 +1,1 @@
-"""Research prototype source package for HyperGraph-Evidence RAG."""
-
+"""Dual-Structure Multimodal HyperGraph RAG."""

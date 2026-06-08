@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PARSED_PAGES_ROOT = PROJECT_ROOT / "data" / "parsed_pages"
 HYPERGRAPHS_ROOT = PROJECT_ROOT / "data" / "hypergraphs"
 
@@ -23,7 +23,7 @@ def main() -> None:
     parser.add_argument(
         "--model",
         default=None,
-        help="LiteLLM model name. If omitted, LITELLM_MODEL is used.",
+        help="OpenAI model name. If omitted, LLM_MODEL from .env is used.",
     )
     parser.add_argument(
         "--embedding-model",
@@ -33,9 +33,10 @@ def main() -> None:
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
-    model = args.model or os.environ.get("LITELLM_MODEL")
+
+    model = args.model or os.environ.get("LLM_MODEL")
     if model is None:
-        parser.error("Set --model or LITELLM_MODEL.")
+        parser.error("Set --model or LLM_MODEL.")
 
     parsed_dir = PARSED_PAGES_ROOT / args.document_dir
     if not parsed_dir.exists():

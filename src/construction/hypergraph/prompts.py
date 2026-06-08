@@ -113,8 +113,8 @@ def _retrieval_context_section(retrieval_context: Mapping[str, Any] | None) -> s
     if not retrieval_context:
         return "Existing graph context: none yet."
 
-    nodes = retrieval_context.get("nodes", [])[:20]
-    facts = retrieval_context.get("nary_facts", [])[:12]
+    nodes = retrieval_context.get("nodes", [])
+    facts = retrieval_context.get("nary_facts", [])
     lines = [
         "Existing graph context retrieved from previous pages:",
         "",
@@ -135,7 +135,7 @@ def _retrieval_context_section(retrieval_context: Mapping[str, Any] | None) -> s
     if facts:
         for fact in facts:
             node_names = ", ".join(
-                node.get("name", "") for node in fact.get("nodes", [])[:8]
+                node.get("name", "") for node in fact.get("nodes", [])
             )
             lines.append(
                 f"- {fact.get('hyperedge_id')}: {fact.get('description', '')} "

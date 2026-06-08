@@ -8,8 +8,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
-from .graph_store import HyperGraph
-from .vector_store import (
+from src.tools.graph_store import HyperGraph
+from src.tools.embedding import (
     MANIFEST_NAME,
     NanoVectorStore,
     default_manifest_path,
@@ -18,11 +18,14 @@ from .vector_store import (
 DEFAULT_TOP_NODES_PER_ENTITY = 8
 DEFAULT_FULL_QUERY_NODE_TOP_K = 5
 DEFAULT_NODE_SCORE_THRESHOLD = 0.3
-DEFAULT_TOP_SEED_NODES = 30
 DEFAULT_TOP_HYPEREDGES = 8
 DEFAULT_TOP_EVIDENCE = 10
+DEFAULT_EVIDENCE_SCORE_THRESHOLD = 0.35
+DEFAULT_MAX_EVIDENCE = 30
 DEFAULT_MAX_EXPANDED_HYPEREDGES = 40
 DEFAULT_MAX_EXPANDED_NODES = 80
+DEFAULT_DENSE_EMBED_BATCH_SIZE = 8
+DEFAULT_DENSE_MAX_SEQ_LENGTH = 512
 SPACY_MODEL = "en_core_web_sm"
 _SPACY_NLP = None
 
@@ -71,9 +74,10 @@ def retrieve(
     top_nodes_per_entity: int = DEFAULT_TOP_NODES_PER_ENTITY,
     full_query_node_top_k: int = DEFAULT_FULL_QUERY_NODE_TOP_K,
     node_score_threshold: float = DEFAULT_NODE_SCORE_THRESHOLD,
-    top_seed_nodes: int = DEFAULT_TOP_SEED_NODES,
     top_hyperedges: int = DEFAULT_TOP_HYPEREDGES,
     top_evidence: int = DEFAULT_TOP_EVIDENCE,
+    evidence_score_threshold: float = DEFAULT_EVIDENCE_SCORE_THRESHOLD,
+    max_evidence: int = DEFAULT_MAX_EVIDENCE,
     max_expanded_hyperedges: int = DEFAULT_MAX_EXPANDED_HYPEREDGES,
     max_expanded_nodes: int = DEFAULT_MAX_EXPANDED_NODES,
     cache_dir: str | Path = "outputs/rag_index",
@@ -135,7 +139,6 @@ def retrieve(
         hypergraph=hypergraph,
         node_hits=node_hits,
         node_score_threshold=node_score_threshold,
-        limit=top_seed_nodes,
     )
     direct_hyperedges = _direct_hyperedges(
         query=query,
@@ -164,7 +167,8 @@ def retrieve(
             hyperedges=fused_hyperedges,
             embedding_model=getattr(vector_store, "embedding_model", "BAAI/bge-m3"),
             cache_dir=Path(cache_dir) / hypergraph.document_id,
-            limit=top_evidence,
+            evidence_score_threshold=evidence_score_threshold,
+            max_evidence=max_evidence,
         )
 
     return {
@@ -181,9 +185,10 @@ def retrieve(
             "top_nodes_per_entity": top_nodes_per_entity,
             "full_query_node_top_k": full_query_node_top_k,
             "node_score_threshold": node_score_threshold,
-            "top_seed_nodes": top_seed_nodes,
             "top_hyperedges": top_hyperedges,
             "top_evidence": top_evidence if evidence_path is not None else 0,
+            "evidence_score_threshold": evidence_score_threshold,
+            "max_evidence": max_evidence,
             "max_expanded_hyperedges": max_expanded_hyperedges,
             "max_expanded_nodes": max_expanded_nodes,
         },
@@ -329,7 +334,6 @@ def _seed_nodes(
     hypergraph: HyperGraph,
     node_hits: Mapping[str, Sequence[Mapping[str, Any]]],
     node_score_threshold: float,
-    limit: int,
 ) -> List[Dict[str, Any]]:
     acc: Dict[str, Dict[str, Any]] = {}
     for item in node_queries:
@@ -366,7 +370,7 @@ def _seed_nodes(
         acc.values(),
         key=lambda entry: (entry["score"], entry["node_id"]),
         reverse=True,
-    )[:limit]
+    )
     return [
         _node_payload(entry, hypergraph.node(entry["node_id"]))
         for entry in ranked_nodes
@@ -548,8 +552,16 @@ def _retrieve_evidence(
     hyperedges: Sequence[Mapping[str, Any]],
     embedding_model: str,
     cache_dir: Path,
-    limit: int,
+    evidence_score_threshold: float = DEFAULT_EVIDENCE_SCORE_THRESHOLD,
+    max_evidence: int = DEFAULT_MAX_EVIDENCE,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Retrieve evidence blocks using hyperedge evidence_claims as primary source.
+
+    Primary path: collect evidence linked via evidence_claims on retrieved
+    hyperedges.  Each claim carries role, claim text, and confidence.
+    Fallback: if claims yield fewer than 3 results, supplement with direct
+    vector search using score threshold.
+    """
     evidence_collection = _read_json(evidence_path)
     if evidence_collection["document_id"] != document_id:
         raise ValueError(
@@ -558,40 +570,101 @@ def _retrieve_evidence(
         )
     block_by_id = {block["id"]: block for block in evidence_collection.get("blocks", [])}
     records = _evidence_records(evidence_collection.get("blocks", []))
-    scores, actual_backend, scoring = _score_records(
-        queries=[query],
-        records=records,
-        embedding_model=embedding_model,
-        cache_dir=cache_dir,
-        cache_name="evidence",
-    )
+
+    # --- Primary: evidence_claims from retrieved hyperedges ---
     acc: Dict[str, Dict[str, Any]] = {}
-    for evidence_id, score in sorted(
-        scores.get(query, {}).items(), key=lambda pair: (pair[1], pair[0]), reverse=True
-    )[: limit * 3]:
-        acc[evidence_id] = {
-            "score": float(score),
-            "sources": {"direct_evidence_search"},
-            "linked_hyperedge_ids": [],
-        }
     for edge in hyperedges:
-        for evidence_id in edge.get("linked_evidence_block_ids", []):
+        edge_score = float(edge.get("retrieval_score", 0.0))
+        for claim in edge.get("evidence_claims", []):
+            evidence_id = claim.get("evidence_block_id", "")
             if evidence_id not in block_by_id:
+                continue
+            claim_confidence = float(claim.get("confidence", 0.0))
+            # Score = edge retrieval score weighted by claim confidence
+            claim_score = edge_score * max(claim_confidence, 0.5)
+            entry = acc.setdefault(
+                evidence_id,
+                {
+                    "score": 0.0,
+                    "sources": set(),
+                    "linked_hyperedge_ids": [],
+                    "claims": [],
+                },
+            )
+            entry["score"] = max(entry["score"], claim_score)
+            entry["sources"].add("evidence_claims")
+            entry["linked_hyperedge_ids"].append(edge["hyperedge_id"])
+            entry["claims"].append(
+                {
+                    "hyperedge_id": edge["hyperedge_id"],
+                    "role": claim.get("role", ""),
+                    "claim": claim.get("claim", ""),
+                    "confidence": claim_confidence,
+                }
+            )
+        # Also check plain linked_evidence_block_ids (backward compat)
+        for evidence_id in edge.get("linked_evidence_block_ids", []):
+            if evidence_id in acc or evidence_id not in block_by_id:
                 continue
             entry = acc.setdefault(
                 evidence_id,
-                {"score": 0.0, "sources": set(), "linked_hyperedge_ids": []},
+                {
+                    "score": 0.0,
+                    "sources": set(),
+                    "linked_hyperedge_ids": [],
+                    "claims": [],
+                },
             )
-            entry["score"] = max(entry["score"], float(edge["retrieval_score"]) * 0.85)
+            entry["score"] = max(entry["score"], edge_score * 0.85)
             entry["sources"].add("linked_hyperedge_evidence")
             entry["linked_hyperedge_ids"].append(edge["hyperedge_id"])
-    ranked_ids = sorted(acc, key=lambda item: (acc[item]["score"], item), reverse=True)[:limit]
+
+    # --- Fallback: direct vector search if claims yield too few ---
+    fallback_used = False
+    if len(acc) < 3 and records:
+        fallback_used = True
+        scores, actual_backend, scoring = _score_records(
+            queries=[query],
+            records=records,
+            embedding_model=embedding_model,
+            cache_dir=cache_dir,
+            cache_name="evidence",
+        )
+        for evidence_id, score in scores.get(query, {}).items():
+            if float(score) < evidence_score_threshold:
+                continue
+            if evidence_id in acc:
+                # Boost existing entry if direct score is higher
+                acc[evidence_id]["score"] = max(acc[evidence_id]["score"], float(score))
+                acc[evidence_id]["sources"].add("direct_evidence_search")
+            else:
+                acc[evidence_id] = {
+                    "score": float(score),
+                    "sources": {"direct_evidence_search"},
+                    "linked_hyperedge_ids": [],
+                    "claims": [],
+                }
+    else:
+        actual_backend = "skipped"
+        scoring = {}
+
+    # --- Select by threshold + cap ---
+    ranked = sorted(acc.items(), key=lambda x: (x[1]["score"], x[0]), reverse=True)
+    selected = [
+        (eid, entry) for eid, entry in ranked
+        if entry["score"] >= evidence_score_threshold
+    ][:max_evidence]
+
     return [
-        _evidence_payload(block_by_id[evidence_id], acc[evidence_id])
-        for evidence_id in ranked_ids
-        if evidence_id in block_by_id
+        _evidence_payload(block_by_id[eid], entry)
+        for eid, entry in selected
+        if eid in block_by_id
     ], {
         "evidence_records": len(records),
+        "claims_primary_count": sum(
+            1 for e in acc.values() if "evidence_claims" in e.get("sources", set())
+        ),
+        "fallback_used": fallback_used,
         "actual_backend": actual_backend,
         "scoring": scoring,
     }
@@ -630,9 +703,17 @@ def _dense_scores(
         return scores, "dense", {"backend": "dense", "cache_hit": False}
 
     cache_dir.mkdir(parents=True, exist_ok=True)
-    model = SentenceTransformer(embedding_model)
+    model = SentenceTransformer(embedding_model, device="cpu")
+    model_max_seq_length = getattr(model, "max_seq_length", DEFAULT_DENSE_MAX_SEQ_LENGTH)
+    if model_max_seq_length:
+        model.max_seq_length = min(int(model_max_seq_length), DEFAULT_DENSE_MAX_SEQ_LENGTH)
     query_embeddings = np.asarray(
-        model.encode(list(queries), normalize_embeddings=True, show_progress_bar=False)
+        model.encode(
+            list(queries),
+            normalize_embeddings=True,
+            show_progress_bar=False,
+            batch_size=DEFAULT_DENSE_EMBED_BATCH_SIZE,
+        )
     )
     record_embeddings, cache_hit = _record_embeddings(
         model=model,
@@ -674,6 +755,7 @@ def _record_embeddings(
             [record.get("text", "") for record in records],
             normalize_embeddings=True,
             show_progress_bar=False,
+            batch_size=DEFAULT_DENSE_EMBED_BATCH_SIZE,
         )
     )
     np.savez_compressed(cache_path, embeddings=embeddings)
@@ -767,6 +849,7 @@ def _evidence_payload(block: Mapping[str, Any], entry: Mapping[str, Any]) -> Dic
         "linked_hyperedges": [
             {"hyperedge_id": edge_id} for edge_id in _unique(entry.get("linked_hyperedge_ids", []))
         ],
+        "claims": entry.get("claims", []),
     }
 
 
@@ -884,7 +967,6 @@ def _empty_result(
             "top_nodes_per_entity": 0,
             "full_query_node_top_k": 0,
             "node_score_threshold": 0.0,
-            "top_seed_nodes": 0,
             "top_hyperedges": 0,
             "top_evidence": 0,
             "max_expanded_hyperedges": 0,

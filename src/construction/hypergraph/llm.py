@@ -1,10 +1,10 @@
-"""LiteLLM-backed extraction for Semantic HyperGraph construction."""
+"""OpenAI-backed extraction for Semantic HyperGraph construction."""
 
 from __future__ import annotations
 
 from typing import Any, Dict
 
-from src.llm_runtime import call_litellm_json, supports_temperature_zero
+from src.tools.llm import call_llm_json, supports_temperature_zero
 
 from .models import HYPEREDGE_TYPES
 from .prompts import SYSTEM_PROMPT, build_extraction_prompt
@@ -36,7 +36,7 @@ def extract_hypergraph_fragment(
     if supports_temperature_zero(model):
         request["temperature"] = 0
 
-    return call_litellm_json(
+    return call_llm_json(
         request,
         stage="hypergraph_extraction",
         context={

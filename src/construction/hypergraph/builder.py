@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
-from src.retrieval import NanoVectorStore, retrieve
-from src.run_report import RunReport
+from src.tools.embedding import NanoVectorStore
+from src.tools.retrieval import retrieve
+from src.construction._logging import RunReport
 
 from .llm import extract_hypergraph_fragment
 from .models import (
@@ -20,8 +21,6 @@ from .models import (
     SemanticHyperGraph,
 )
 from .source import PageText, load_page_texts
-
-NodeIndex = Dict[str, str]
 
 
 def build_hypergraph_from_parsed_pages(
@@ -38,7 +37,6 @@ def build_hypergraph_from_parsed_pages(
 
     pages = load_page_texts(parsed_root)
     graph = SemanticHyperGraph(document_id=document_id)
-    node_index: NodeIndex = {}
     vector_store = _make_vector_store(
         document_id=document_id,
         output_root=output_root,
@@ -114,7 +112,6 @@ def build_hypergraph_from_parsed_pages(
                 graph,
                 page,
                 extraction,
-                node_index,
                 candidate_node_ids,
                 vector_store,
             )
@@ -210,7 +207,6 @@ def _merge_extraction_into_graph(
     graph: SemanticHyperGraph,
     page: PageText,
     extraction: Dict[str, Any],
-    node_index: NodeIndex,
     candidate_node_ids: Set[str],
     vector_store: Any | None = None,
 ) -> List[Dict[str, Any]]:
@@ -265,7 +261,6 @@ def _merge_extraction_into_graph(
                 )
             node = _node_from_extracted_data(
                 graph,
-                node_index,
                 node_data,
                 page,
                 candidate_node_ids,
@@ -308,7 +303,6 @@ def _merge_extraction_into_graph(
 
 def _node_from_extracted_data(
     graph: SemanticHyperGraph,
-    node_index: NodeIndex,
     data: Dict[str, Any],
     page: PageText,
     candidate_node_ids: Set[str],
@@ -322,8 +316,6 @@ def _node_from_extracted_data(
     existing = None
     if reuse_node_id and reuse_node_id in candidate_node_ids:
         existing = graph.get_node(reuse_node_id)
-    if existing is None:
-        existing = _find_existing_node(graph, node_index, name, aliases)
     incoming = HyperGraphNode(
         id=existing.id if existing else _next_node_id(graph),
         name=name,
@@ -335,13 +327,11 @@ def _node_from_extracted_data(
 
     if existing is None:
         graph.add_node(incoming)
-        _index_node(node_index, incoming)
         if vector_store is not None:
             vector_store.upsert_node(_node_dict(incoming))
         return incoming
 
     _merge_node(existing, incoming)
-    _index_node(node_index, existing)
     if vector_store is not None:
         vector_store.upsert_node(_node_dict(existing))
     return existing
@@ -361,7 +351,6 @@ def _retrieve_existing_context(
         vector_store=vector_store,
         top_nodes_per_entity=8,
         node_score_threshold=0.3,
-        top_seed_nodes=20,
         top_hyperedges=6,
         max_expanded_hyperedges=16,
         max_expanded_nodes=24,
@@ -429,22 +418,6 @@ def _edge_from_extracted_data(
     )
 
 
-def _find_existing_node(
-    graph: SemanticHyperGraph,
-    node_index: NodeIndex,
-    name: str,
-    aliases: List[str],
-) -> HyperGraphNode | None:
-    for key in _node_keys([name, *aliases]):
-        node_id = node_index.get(key)
-        if node_id is None:
-            continue
-        existing = graph.get_node(node_id)
-        if existing is not None:
-            return existing
-    return None
-
-
 def _merge_node(existing: HyperGraphNode, incoming: HyperGraphNode) -> None:
     alias_candidates = [*existing.aliases, *incoming.aliases]
     if incoming.name.lower() != existing.name.lower():
@@ -458,26 +431,6 @@ def _merge_node(existing: HyperGraphNode, incoming: HyperGraphNode) -> None:
     ):
         existing.description = incoming.description
     existing.score = max(existing.score, incoming.score)
-
-
-def _index_node(node_index: NodeIndex, node: HyperGraphNode) -> None:
-    for key in _node_keys([node.name, *node.aliases]):
-        node_index.setdefault(key, node.id)
-
-
-def _node_keys(names: List[str]) -> Set[str]:
-    keys = set()
-    for name in names:
-        for surface in _canonical_surfaces(name):
-            keys.add(surface)
-    return keys
-
-
-def _canonical_surfaces(value: str) -> Set[str]:
-    compact = re.sub(r"[^a-zA-Z0-9]+", "", value).lower()
-    if not compact:
-        return set()
-    return {compact}
 
 
 def _clean_text(value: Any) -> str:

@@ -9,7 +9,7 @@ from typing import Optional
 
 from .builder import build_evidence_blocks_from_parsed_pages
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PARSED_PAGES_ROOT = PROJECT_ROOT / "data" / "parsed_pages"
 EVIDENCE_BLOCKS_ROOT = PROJECT_ROOT / "data" / "evidence_blocks"
 DEFAULT_OCR_LANG = "eng"
@@ -36,15 +36,16 @@ def main() -> None:
     parser.add_argument(
         "--vlm-model",
         default=None,
-        help="LiteLLM model for VLM descriptions. If omitted, LITELLM_MODEL is used.",
+        help="OpenAI model for VLM descriptions. If omitted, LLM_MODEL from .env is used.",
     )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
+
     use_vlm = not args.no_vlm
-    vlm_model = args.vlm_model or os.environ.get("LITELLM_MODEL")
+    vlm_model = args.vlm_model or os.environ.get("LLM_MODEL")
     if use_vlm and not vlm_model:
-        parser.error("Set --vlm-model or LITELLM_MODEL, or rerun with --no-vlm.")
+        parser.error("Set --vlm-model or LLM_MODEL, or rerun with --no-vlm.")
 
     parsed_dir = PARSED_PAGES_ROOT / args.document_dir
     if not parsed_dir.exists():

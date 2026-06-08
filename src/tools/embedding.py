@@ -231,13 +231,14 @@ class NanoVectorStore:
             list(texts),
             normalize_embeddings=True,
             show_progress_bar=False,
+            batch_size=8,
         )
 
     def _model_instance(self) -> Any:
         from sentence_transformers import SentenceTransformer
 
         if self._model is None:
-            self._model = SentenceTransformer(self.embedding_model)
+            self._model = SentenceTransformer(self.embedding_model, device="cpu")
         return self._model
 
 

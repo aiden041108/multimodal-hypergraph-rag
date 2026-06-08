@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from src.construction._logging import RunReport
+
 from .models import EvidenceBlock, EvidenceBlockCollection, EvidenceRaw
 
 OCR_EXCLUDED_TYPES = {"figure"}
@@ -27,13 +29,30 @@ def build_evidence_blocks_from_parsed_pages(
     parsed_root = Path(parsed_dir)
     document_id = parsed_root.name
     output_root = Path(output_dir) / document_id
+    report = RunReport(output_root, "Evidence Block Construction")
 
     if use_ocr and shutil.which("tesseract") is None:
-        raise RuntimeError(
+        error = RuntimeError(
             "OCR requested, but tesseract was not found. Install tesseract or rerun with --no-ocr."
         )
+        report.error(
+            stage="evidence_setup",
+            item_id=document_id,
+            error=error,
+            handled=False,
+        )
+        report.write_summary()
+        raise error
     if use_vlm and not vlm_model:
-        raise ValueError("VLM requested, but no VLM model was provided.")
+        error = ValueError("VLM requested, but no VLM model was provided.")
+        report.error(
+            stage="evidence_setup",
+            item_id=document_id,
+            error=error,
+            handled=False,
+        )
+        report.write_summary()
+        raise error
 
     collection = EvidenceBlockCollection(document_id=document_id)
     next_block_number = 1
@@ -47,14 +66,28 @@ def build_evidence_blocks_from_parsed_pages(
     )
 
     for page_index, page_dir in enumerate(page_dirs, start=1):
-        blocks = _blocks_from_page(
-            page_dir=page_dir,
-            start_index=next_block_number,
-            use_ocr=use_ocr,
-            ocr_lang=ocr_lang,
-            use_vlm=use_vlm,
-            vlm_model=vlm_model,
-        )
+        try:
+            blocks = _blocks_from_page(
+                page_dir=page_dir,
+                start_index=next_block_number,
+                use_ocr=use_ocr,
+                ocr_lang=ocr_lang,
+                use_vlm=use_vlm,
+                vlm_model=vlm_model,
+                report=report,
+            )
+        except Exception as error:
+            print(
+                f"[{page_index}/{len(page_dirs)}] {page_dir.name}: failed; page skipped",
+                flush=True,
+            )
+            report.error(
+                stage="evidence_page",
+                item_id=page_dir.name,
+                error=error,
+                handled=True,
+            )
+            continue
         collection.blocks.extend(blocks)
         next_block_number += len(blocks)
         print(
@@ -62,8 +95,25 @@ def build_evidence_blocks_from_parsed_pages(
             f"{len(blocks)} evidence blocks",
             flush=True,
         )
+        report.success(
+            stage="evidence_page",
+            item_id=page_dir.name,
+            message="Page evidence blocks built.",
+            evidence_blocks=len(blocks),
+        )
 
-    collection.validate()
+    try:
+        collection.validate()
+    except Exception as error:
+        report.error(
+            stage="evidence_validation",
+            item_id=document_id,
+            error=error,
+            handled=False,
+            evidence_blocks=len(collection.blocks),
+        )
+        report.write_summary()
+        raise
 
     output_path = output_root / "evidence_blocks.json"
     collection.save(output_path)
@@ -72,6 +122,7 @@ def build_evidence_blocks_from_parsed_pages(
     _write_text(collection.to_readable_markdown(), readable_path)
 
     print(f"Done: evidence_blocks={len(collection.blocks)}", flush=True)
+    report.write_summary()
     return output_path
 
 
@@ -82,6 +133,7 @@ def _blocks_from_page(
     ocr_lang: str,
     use_vlm: bool,
     vlm_model: Optional[str],
+    report: RunReport,
 ) -> List[EvidenceBlock]:
     page_number = _page_number_from_dir(page_dir)
     page_id = page_dir.name
@@ -96,6 +148,7 @@ def _blocks_from_page(
 
     blocks = []
     for local_index, crop in enumerate(_sorted_crops(payload.get("crop_pngs", []))):
+        block_id = f"eb_{start_index + local_index:06d}"
         source_ref = crop.get("source_path", "")
         item, item_kind = _resolve_source(dla, source_ref)
         evidence_type = _evidence_type(crop.get("label", ""), item_kind)
@@ -106,19 +159,49 @@ def _blocks_from_page(
         table_text = _table_text(item, item_kind)
         ocr_text = ""
         if use_ocr and evidence_type not in OCR_EXCLUDED_TYPES and crop_path:
-            ocr_text = _run_tesseract(crop_path, ocr_lang)
+            try:
+                ocr_text = _run_tesseract(crop_path, ocr_lang)
+            except Exception as error:
+                report.error(
+                    stage="evidence_ocr",
+                    item_id=block_id,
+                    error=error,
+                    handled=True,
+                    page_id=page_id,
+                    crop_path=str(crop_path),
+                    source_ref=source_ref,
+                )
         vlm_text = ""
         if use_vlm and evidence_type in VLM_INCLUDED_TYPES and crop_path:
             from .vlm import describe_visual_evidence
 
-            vlm_text = describe_visual_evidence(
-                crop_path=crop_path,
-                page_image_path=page_image_path,
-                bbox=bbox,
-                page_size=page_size,
-                source_ref=source_ref,
-                model=vlm_model,
-            )
+            try:
+                vlm_text = describe_visual_evidence(
+                    crop_path=crop_path,
+                    page_image_path=page_image_path,
+                    bbox=bbox,
+                    page_size=page_size,
+                    source_ref=source_ref,
+                    model=vlm_model,
+                )
+                report.success(
+                    stage="evidence_vlm",
+                    item_id=block_id,
+                    message="VLM description generated.",
+                    page_id=page_id,
+                    crop_path=str(crop_path),
+                    text_chars=len(vlm_text),
+                )
+            except Exception as error:
+                report.error(
+                    stage="evidence_vlm",
+                    item_id=block_id,
+                    error=error,
+                    handled=True,
+                    page_id=page_id,
+                    crop_path=str(crop_path),
+                    source_ref=source_ref,
+                )
 
         raw = EvidenceRaw(
             docling_text=docling_text,
@@ -128,7 +211,7 @@ def _blocks_from_page(
             source_ref=source_ref,
         )
         block = EvidenceBlock(
-            id=f"eb_{start_index + local_index:06d}",
+            id=block_id,
             page=page_number,
             page_id=page_id,
             type=evidence_type,

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 HYPERGRAPHS_ROOT = PROJECT_ROOT / "data" / "hypergraphs"
 EVIDENCE_BLOCKS_ROOT = PROJECT_ROOT / "data" / "evidence_blocks"
 ENRICHMENT_ROOT = PROJECT_ROOT / "data" / "enrichment"
@@ -16,7 +16,7 @@ DEFAULT_EMBEDDING_MODEL = "BAAI/bge-m3"
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Link Evidence Blocks to a Semantic HyperGraph."
+        description="Refine a Semantic HyperGraph with grounded Evidence Blocks."
     )
     parser.add_argument(
         "document_dir",
@@ -25,14 +25,13 @@ def main() -> None:
     parser.add_argument(
         "--model",
         default=None,
-        help="LiteLLM model for evidence-to-graph patching. If omitted, LITELLM_MODEL is used.",
+        help="OpenAI model for evidence fragment extraction and graph comparison. If omitted, LLM_MODEL from .env is used.",
     )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
-    model = args.model or os.environ.get("LITELLM_MODEL")
-    if not model:
-        parser.error("Set --model or LITELLM_MODEL.")
+
+    model = args.model or os.environ.get("LLM_MODEL")
     embedding_model = os.environ.get("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
 
     hypergraph_path = (
