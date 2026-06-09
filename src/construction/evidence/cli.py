@@ -24,17 +24,7 @@ def main() -> None:
         help="Directory name under data/parsed_pages, for example: 19810010135_979f998ca78b.",
     )
     parser.add_argument(
-        "--no-ocr",
-        action="store_true",
-        help="Skip tesseract OCR and keep raw.ocr_text empty.",
-    )
-    parser.add_argument(
-        "--no-vlm",
-        action="store_true",
-        help="Skip VLM figure descriptions and keep raw.vlm_text empty.",
-    )
-    parser.add_argument(
-        "--vlm-model",
+        "--model",
         default=None,
         help="OpenAI model for VLM descriptions. If omitted, LLM_MODEL from .env is used.",
     )
@@ -42,10 +32,9 @@ def main() -> None:
 
     load_dotenv(PROJECT_ROOT / ".env")
 
-    use_vlm = not args.no_vlm
-    vlm_model = args.vlm_model or os.environ.get("LLM_MODEL")
-    if use_vlm and not vlm_model:
-        parser.error("Set --vlm-model or LLM_MODEL, or rerun with --no-vlm.")
+    model = args.model or os.environ.get("LLM_MODEL")
+    if not model:
+        parser.error("Set --model or LLM_MODEL.")
 
     parsed_dir = PARSED_PAGES_ROOT / args.document_dir
     if not parsed_dir.exists():
@@ -54,10 +43,10 @@ def main() -> None:
     output_path = build_evidence_blocks_from_parsed_pages(
         parsed_dir=parsed_dir,
         output_dir=EVIDENCE_BLOCKS_ROOT,
-        use_ocr=not args.no_ocr,
+        use_ocr=True,
         ocr_lang=DEFAULT_OCR_LANG,
-        use_vlm=use_vlm,
-        vlm_model=vlm_model if use_vlm else None,
+        use_vlm=True,
+        vlm_model=model,
     )
     print(f"Wrote Evidence Blocks: {output_path}")
 

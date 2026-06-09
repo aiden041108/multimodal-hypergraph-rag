@@ -1,4 +1,52 @@
-"""OpenAI-backed Evidence-to-HyperGraph enrichment calls."""
+"""Evidence → HyperGraph enrichment를 위한 LLM 호출 모듈.
+
+이 모듈은 Enrichment 단계에서 LLM을 호출하여
+evidence block과 그래프 context를 분석하고 그래프 개선점을 추출합니다.
+
+함수 구조:
+    ┌─ enrich_evidence_graph_batch()  ← 메인 (단일 단계)
+    │    evidence + graph context → local_nodes + SUPPORT/REINFORCE/DISCOVER
+    │
+    ├─ extract_evidence_fragment_batch()  ← 레거시 (2단계 중 1단계)
+    ├─ compare_fragment_to_graph_batch()  ← 레거시 (2단계 중 2단계)
+    └─ link_evidence_batch()              ← 레거시 (link 중심)
+
+현재 파이프라인은 enrich_evidence_graph_batch()만 사용합니다.
+레거시 함수들은 이전 노트북/ablation 실험 호환을 위해 유지합니다.
+
+LLM 응답 구조 (enrich_evidence_graph_batch):
+    {
+        "items": [
+            {
+                "evidence_block_id": "eb_000001",
+                "useful": true,
+                "local_nodes": [             ← evidence에서 추출된 개념
+                    {
+                        "local_id": "fn_0001",
+                        "name": "GNN",
+                        "aliases": [...],
+                        "description": "...",
+                        "matched_graph_node_id": "n_001"  ← 기존 노드 매칭 (없으면 "")
+                    }
+                ],
+                "support": [                 ← 기존 엣지 확인
+                    {"hyperedge_id": "h_042", "claim": "...", "confidence": 0.9}
+                ],
+                "reinforce": [               ← 기존 엣지 보강
+                    {"hyperedge_id": "h_043", "added_claim": "...", ...}
+                ],
+                "discoveries": [             ← 새 엣지 발견
+                    {
+                        "type": "definition",
+                        "description": "...",
+                        "nodes": [{"fragment_node_id": "fn_0001", ...}],
+                        "confidence": 0.8
+                    }
+                ]
+            }
+        ]
+    }
+"""
 
 from __future__ import annotations
 
@@ -8,31 +56,36 @@ from typing import Any, Dict, List
 from src.construction.hypergraph.models import HYPEREDGE_TYPES
 from src.tools.llm import call_llm_json, supports_temperature_zero
 
-# ---------------------------------------------------------------------------
-# System prompt — single-step enrichment
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# 시스템 프롬프트 — 단일 단계 enrichment
+# LLM에게 "Evidence + Graph → 그래프 개선" 역할을 부여합니다.
+# ═══════════════════════════════════════════════════════════════════════════
 
-ENRICH_SYSTEM_PROMPT = """You are part of a dual-structure document understanding pipeline.
+ENRICH_SYSTEM_PROMPT = """You are part of a dual-layer document understanding pipeline.
 
-## Pipeline Context
+## Theoretical Context
 
-This system maintains two complementary data structures for technical documents:
-1. **Semantic HyperGraph** — captures high-level semantic structure (nodes = entities/concepts, hyperedges = n-ary relations between nodes).
-2. **Evidence Blocks** — grounded regions from the original PDF page (text blocks, tables, figures, captions, etc.).
+This system separates shared semantic meaning from modality-native
+representation. Documents encode knowledge across multiple representation
+spaces (linguistic, visual-spatial, tabular-structural). The Semantic
+HyperGraph was constructed from the linguistic representation space (text),
+capturing meaning most directly encoded through sequential structure. Evidence
+Blocks preserve content in its native representation space — original figures,
+tables, and layout regions — with concept descriptions extracted via VLM.
 
-Before this call, the system performed **embedding-based retrieval** against the
-existing HyperGraph for each Evidence Block.  The retrieval used SpaCy entity
-extraction and BAAI/bge-m3 dense vector search with graph expansion.  No LLM
-was involved in the retrieval step.
+Your task is bidirectional enrichment: connecting these two layers by
+describing the semantic relationship between graph knowledge and grounded
+evidence.
 
 ## What You Receive
 
 For each evidence block, you receive:
-- **evidence_text** — the raw grounded content extracted from the document.
-  This is NEW information from the original PDF. (provenance: EVIDENCE)
+- **evidence_text** — concept descriptions extracted from the evidence's native
+  representation space (e.g., VLM-parsed figure content, structured table text).
+  This is NEW information from the original document. (provenance: EVIDENCE)
 - **candidate_node_ids** / **candidate_hyperedge_ids** — IDs of graph elements
   that the retrieval system found to be semantically related.
-  These represent EXISTING knowledge already in the graph. (provenance: GRAPH)
+  These represent EXISTING knowledge in the shared semantic layer. (provenance: GRAPH)
 - The full details of candidate nodes and hyperedges are provided separately.
 
 ## Your Task
@@ -50,13 +103,19 @@ For each evidence block:
      set matched_graph_node_id to that candidate's ID.
    - Otherwise leave matched_graph_node_id as an empty string.
 
-3. **Classify graph improvements**:
+3. **Classify graph improvements** — describe how the evidence relates to
+   existing graph knowledge:
    - **SUPPORT**: The evidence confirms an existing candidate hyperedge.
-     Use candidate_hyperedge_ids only.
+     The relationship: evidence provides grounded confirmation from its native
+     representation space.
    - **REINFORCE**: The evidence adds grounded detail to an existing candidate
-     hyperedge. Use candidate_hyperedge_ids only.
-   - **DISCOVER**: The evidence reveals a genuinely new fact connecting nodes
-     that is NOT already captured by any candidate hyperedge.
+     hyperedge that the linguistic representation space alone could not express.
+     The relationship: evidence enriches semantic understanding with
+     modality-specific perspective.
+   - **DISCOVER**: The evidence reveals a genuinely new relation connecting
+     nodes that is NOT already captured by any candidate hyperedge. This
+     typically occurs when the evidence's native representation space encodes
+     relationships not expressible in the text from which the graph was built.
      For discovery nodes, reference local node IDs via fragment_node_id.
      Set reuse_node_id to a candidate node ID if clearly the same entity,
      otherwise leave it empty.
@@ -70,9 +129,9 @@ For each evidence block:
 - Every discovery must have at least 2 nodes.
 """
 
-# ---------------------------------------------------------------------------
-# Legacy prompts (kept for backward compatibility with old notebooks)
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# 레거시 프롬프트 (이전 노트북/ablation 호환용, 현재 파이프라인에서 미사용)
+# ═══════════════════════════════════════════════════════════════════════════
 
 FRAGMENT_SYSTEM_PROMPT = """Extract compact semantic knowledge from Evidence Blocks.
 
@@ -102,9 +161,9 @@ not clearly related to any candidate hyperedge, return empty arrays for it.
 """
 
 
-# ---------------------------------------------------------------------------
-# Main enrichment call (single-step)
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# 메인 enrichment LLM 호출 (현재 파이프라인에서 사용)
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def enrich_evidence_graph_batch(
@@ -114,7 +173,22 @@ def enrich_evidence_graph_batch(
     candidate_hyperedges: List[Dict[str, Any]],
     model: str,
 ) -> Dict[str, Any]:
-    """Single LLM call: extract local nodes + classify graph improvements."""
+    """단일 LLM 호출: evidence에서 local node 추출 + 그래프 개선 분류.
+
+    하나의 LLM 호출로 다음 3가지를 동시에 수행합니다:
+    1. useful 여부 판단 (노이즈/장식/중복 → false)
+    2. evidence에서 local node(개념) 추출
+    3. 그래프 개선 분류: SUPPORT / REINFORCE / DISCOVER
+
+    Args:
+        enrich_items:          evidence block 배치 (evidence_text, candidate IDs 포함)
+        candidate_nodes:       VDB에서 검색된 후보 노드 리스트
+        candidate_hyperedges:  VDB에서 검색된 후보 하이퍼엣지 리스트
+        model:                 LLM 모델명
+
+    Returns:
+        dict — LLM 응답 JSON {"items": [...]}
+    """
     request: Dict[str, Any] = {
         "model": model,
         "response_format": _enrich_response_format(),
@@ -146,9 +220,9 @@ def enrich_evidence_graph_batch(
     )
 
 
-# ---------------------------------------------------------------------------
-# Legacy functions (kept for old notebooks/ablation baselines)
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# 레거시 함수 (이전 노트북/ablation 호환용)
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def extract_evidence_fragment_batch(
@@ -258,9 +332,9 @@ def link_evidence_batch(
     )
 
 
-# ---------------------------------------------------------------------------
-# Prompt builders
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# 프롬프트 생성 (LLM에 보낼 JSON 페이로드)
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def _build_enrich_prompt(
@@ -374,13 +448,18 @@ def _build_legacy_link_prompt(
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-# ---------------------------------------------------------------------------
-# Response format schemas
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════
+# OpenAI Structured Output JSON 스키마
+# strict=True로 LLM이 정확한 구조의 JSON만 생성하도록 강제합니다.
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def _enrich_response_format() -> Dict[str, Any]:
-    """Single-step enrichment: local_nodes + SUPPORT/REINFORCE/DISCOVER."""
+    """단일 단계 enrichment용 JSON 스키마.
+
+    LLM 응답 구조:
+    {"items": [{evidence_block_id, useful, local_nodes, support, reinforce, discoveries}]}
+    """
     return {
         "type": "json_schema",
         "json_schema": {

@@ -1,4 +1,4 @@
-"""Command line entry point for page-first manual parsing."""
+"""Command line entry point for directory-first manual parsing."""
 
 from __future__ import annotations
 
@@ -13,21 +13,20 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Split a PDF manual into page folders with text.txt, "
-            "Docling DLA under crops/, and full-page PNGs."
+            "Parse all PDFs in a directory into one corpus-level parsed_pages output."
         )
     )
-    parser.add_argument("pdf_path", nargs="?", help="Path to the input PDF.")
+    parser.add_argument("input_dir", nargs="?", help="Directory containing input PDFs.")
     parser.add_argument(
-        "--pdf-path",
-        "--pdf_path",
-        dest="pdf_path_option",
-        help="Path to the input PDF.",
+        "--input-dir",
+        "--input_dir",
+        dest="input_dir_option",
+        help="Directory containing input PDFs.",
     )
     parser.add_argument(
         "--output-dir",
         default="data/parsed_pages",
-        help="Root directory for page-level parsing outputs.",
+        help="Root directory for corpus-level parsing outputs.",
     )
     parser.add_argument(
         "--pages",
@@ -41,24 +40,33 @@ def main() -> None:
         help="DPI for full-page and crop PNG rendering.",
     )
     args = parser.parse_args()
-    pdf_path = args.pdf_path_option or args.pdf_path
-    if pdf_path is None:
-        parser.error("PDF path is required.")
+    input_dir_raw = args.input_dir_option or args.input_dir
+    if input_dir_raw is None:
+        parser.error("Input directory is required.")
+
+    from .io import resolve_input_path
+
+    input_dir = resolve_input_path(input_dir_raw, PROJECT_ROOT)
+    if not input_dir.exists():
+        parser.error(f"Input directory not found: {input_dir}")
+    if not input_dir.is_dir():
+        parser.error(f"Expected a directory containing PDFs, got: {input_dir}")
 
     load_hf_token(PROJECT_ROOT / ".env")
 
-    from .page_processor import process_manual_pages
+    from .page_processor import process_manual_directory
 
-    result = process_manual_pages(
-        pdf_path=pdf_path,
+    result = process_manual_directory(
+        input_dir=input_dir,
         output_dir=args.output_dir,
         page_numbers=parse_page_numbers(args.pages),
         png_dpi=args.png_dpi,
     )
-    print(f"Wrote page parsing outputs under: {result.output_root}")
-    print(f"Pages processed: {len(result.pages)}")
-    for page in result.pages:
-        print(f"- page {page.page_number}: {page.page_dir}")
+    print(f"Wrote corpus parsing outputs under: {result.output_root}", flush=True)
+    print(f"Corpus ID: {result.corpus_id}", flush=True)
+    print(f"PDFs processed: {len(result.source_results)}", flush=True)
+    print(f"Pages parsed: {len(result.pages)}", flush=True)
+    print(f"Manifest: {result.manifest_path}", flush=True)
 
 
 def load_hf_token(env_path: Path) -> None:

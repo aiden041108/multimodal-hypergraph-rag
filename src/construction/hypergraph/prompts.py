@@ -1,13 +1,34 @@
-"""Prompt templates for Semantic HyperGraph construction."""
+"""Semantic HyperGraph 구축에 사용하는 LLM 프롬프트 템플릿.
+
+이 모듈은 LLM(GPT 등)에 보낼 프롬프트를 생성합니다.
+LLM은 이 프롬프트를 받아 페이지 텍스트에서 entity(노드)와 relation(하이퍼엣지)를
+추출하여 JSON으로 반환합니다.
+
+프롬프트 구조:
+    1. SYSTEM_PROMPT:  LLM의 역할 정의 (하이퍼그래프 추출기)
+    2. build_extraction_prompt():  페이지별 추출 요청
+       - 정적 내용: 추출 규칙, 타입 목록, JSON 스키마 (모두 하드코딩)
+       - 동적 내용: page_number, source_id, retrieval_context, text
+"""
 
 from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .models import HYPEREDGE_TYPES
 
+# ═══════════════════════════════════════════════════════════════════════════
+# System Prompt (정적, 변경 없음)
+# ═══════════════════════════════════════════════════════════════════════════
 
-SYSTEM_PROMPT = """You extract Semantic HyperGraphs from domain documents.
+SYSTEM_PROMPT = """\
+You construct the Shared Semantic Layer of a dual-layer document understanding system.
+
+Text is the primary source for semantic extraction because the linguistic
+representation space most directly encodes meaning through sequential
+structure, explicit relations, and discourse organization. Your role is to
+build a modality-agnostic semantic scaffold — entities and n-ary relations —
+that can later serve as anchors for linking evidence from other
+representation spaces (figures, tables, layouts).
 
 Represent important, complete knowledge fragments as hyperedges. A hyperedge
 should describe one n-ary relational fact, requirement, rule, condition, or
@@ -17,24 +38,30 @@ understand that fact.
 Nodes are reusable participants or anchors, not complete claims. Prefer concise,
 human-readable names and avoid over-fragmenting minor details.
 
-Return only valid JSON.
-"""
+Return only valid JSON."""
 
 
-def build_extraction_prompt(
-    page_number: int,
-    source_id: str,
-    text: str,
-    retrieval_context: Mapping[str, Any] | None = None,
-) -> str:
-    hyperedge_types = " | ".join(sorted(HYPEREDGE_TYPES))
+# ═══════════════════════════════════════════════════════════════════════════
+# Extraction Prompt Template (정적 부분은 모두 하드코딩)
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# 동적으로 주입되는 부분:
+#   {retrieval_context}   — 이전 페이지에서 검색된 노드/엣지 후보
+#   {text}                — 현재 페이지 텍스트
 
-    return f"""Extract a concise Semantic HyperGraph fragment from this extracted document text.
+_EXTRACTION_TEMPLATE = """\
+Extract a concise Semantic HyperGraph fragment from this page text.
 
-Use the HyperGraphRAG idea: divide the text into complete knowledge segments.
-Each segment becomes a natural-language hyperedge connecting all participating
-entities. This preserves n-ary relations instead of reducing them to binary
-triples.
+This text comes from the linguistic representation space of the document —
+the modality that most directly encodes semantic meaning. Extract entities
+and n-ary relations that form a shared semantic scaffold. This scaffold will
+later anchor evidence from visual-spatial and tabular-structural
+representation spaces, so prefer concepts that are semantically reusable
+across modalities.
+
+Divide the text into complete knowledge segments. Each segment becomes a
+natural-language hyperedge connecting all participating entities. This
+preserves n-ary relations instead of reducing them to binary triples.
 
 Read the full provided text before extracting. Build hyperedges from complete
 semantic units rather than isolated sentences or line fragments. Use nearby
@@ -54,14 +81,14 @@ Node vs hyperedge boundary:
 - Better nodes: "continued operation", "reactor", "temperature rise", "warmup".
 
 Allowed hyperedge types:
-{hyperedge_types}
+causal | comparative | conditional | definition | evidence | procedural | reference | relation | spatial | temporal
 
 Output JSON schema:
 {{
   "hyperedges": [
     {{
       "type": "one allowed hyperedge type",
-      "description": "short complete knowledge segment",
+      "description": "complete knowledge segment",
       "score": 0.0,
       "nodes": [
         {{
@@ -97,29 +124,90 @@ Rules:
 - Keep descriptions concise, complete, and human-readable.
 - If the page contains no useful knowledge, return {{"hyperedges": []}}.
 
-Source page: {page_number}
-Source id: {source_id}
-
-{_retrieval_context_section(retrieval_context)}
+{retrieval_context}
 
 Text:
 \"\"\"
 {text}
-\"\"\"
-"""
+\"\"\""""
 
 
-def _retrieval_context_section(retrieval_context: Mapping[str, Any] | None) -> str:
+# ═══════════════════════════════════════════════════════════════════════════
+# Public API
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def build_extraction_prompt(
+    text: str,
+    retrieval_context: Mapping[str, Any] | None = None,
+) -> str:
+    """한 페이지에 대한 하이퍼그래프 추출 프롬프트를 생성합니다.
+
+    정적 내용(추출 규칙, 허용 타입, JSON 스키마)은 템플릿에 하드코딩되어 있고,
+    동적 내용(retrieval_context, text)만 주입됩니다.
+
+    Args:
+        text:              현재 페이지의 텍스트
+        retrieval_context: 이전 페이지에서 추출된 노드/엣지 후보
+                           (VDB 검색 결과. 첫 페이지에서는 None)
+
+    Returns:
+        str — LLM에 보낼 전체 프롬프트 문자열
+    """
+    return _EXTRACTION_TEMPLATE.format(
+        retrieval_context=_format_retrieval_context(retrieval_context),
+        text=text,
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Retrieval Context Formatter (동적 부분)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _format_retrieval_context(
+    retrieval_context: Mapping[str, Any] | None,
+) -> str:
+    """retrieval context를 프롬프트에 삽입할 텍스트로 변환합니다.
+
+    이전 페이지에서 VDB 검색으로 가져온 후보 노드(V_c)와 문맥 하이퍼엣지(E_c)를
+    LLM이 읽을 수 있는 형식으로 포맷팅합니다.
+
+    retrieval_context가 None이면 "none yet"을 표시합니다 (첫 페이지).
+
+    Args:
+        retrieval_context: retrieve() 함수의 반환값:
+            {
+                "nodes": [
+                    {"node_id": "n_001", "name": "GNN", "aliases": [...], "description": "..."},
+                    ...
+                ],
+                "hyperedges": [
+                    {
+                        "hyperedge_id": "he_001",
+                        "description": "GNN uses message passing...",
+                        "nodes": [{"name": "GNN"}, {"name": "message passing"}]
+                    },
+                    ...
+                ]
+            }
+
+    Returns:
+        str — 프롬프트에 삽입할 context 텍스트
+    """
     if not retrieval_context:
         return "Existing graph context: none yet."
 
     nodes = retrieval_context.get("nodes", [])
-    facts = retrieval_context.get("nary_facts", [])
+    hyperedges = retrieval_context.get("hyperedges", [])
+
     lines = [
         "Existing graph context retrieved from previous pages:",
         "",
         "Candidate nodes for reuse:",
     ]
+
+    # 재사용 가능한 노드 후보 목록
     if nodes:
         for node in nodes:
             aliases = node.get("aliases") or []
@@ -131,16 +219,19 @@ def _retrieval_context_section(retrieval_context: Mapping[str, Any] | None) -> s
     else:
         lines.append("- none")
 
-    lines.extend(["", "Candidate n-ary facts for context:"])
-    if facts:
-        for fact in facts:
+    # 이미 추출된 하이퍼엣지 후보 목록
+    lines.extend(["", "Candidate hyperedges for context:"])
+    if hyperedges:
+        for edge in hyperedges:
             node_names = ", ".join(
-                node.get("name", "") for node in fact.get("nodes", [])
+                node.get("name", "") for node in edge.get("nodes", [])
             )
             lines.append(
-                f"- {fact.get('hyperedge_id')}: {fact.get('description', '')} "
+                f"- {edge.get('hyperedge_id')}: {edge.get('description', '')} "
                 f"[nodes: {node_names}]"
             )
     else:
         lines.append("- none")
+
     return "\n".join(lines)
+

@@ -74,7 +74,7 @@ class NanoVectorStore:
         self._upsert(
             record_kind="node",
             record_id=str(node["id"]),
-            text=str(node.get("name", "")),
+            text=_entity_embedding_text(node),
         )
 
     def upsert_hyperedge(self, hyperedge: Mapping[str, Any]) -> None:
@@ -304,9 +304,28 @@ def _write_vector_records(
         path,
     )
 
-
 def _write_json(payload: Mapping[str, Any], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
+
+
+def _entity_embedding_text(node: Mapping[str, Any]) -> str:
+    """노드의 VDB 임베딩에 사용할 텍스트를 생성합니다.
+
+    name만 사용하면 alias(약어, 대체 표기)와의 매칭이 안 되므로,
+    aliases를 함께 포함하여 검색 recall을 높입니다.
+
+    예:
+        name="Graph Neural Networks", aliases=["GNN", "GNNs"]
+        → "Graph Neural Networks (GNN, GNNs)"
+
+        name="message passing", aliases=[]
+        → "message passing"
+    """
+    name = str(node.get("name", ""))
+    aliases = node.get("aliases") or []
+    if aliases:
+        return f"{name} ({', '.join(str(a) for a in aliases)})"
+    return name
