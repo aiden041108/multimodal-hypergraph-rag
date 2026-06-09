@@ -65,6 +65,7 @@ class HyperGraphNode:
             "aliases": ["GNN", "GNNs"],
             "description": "A class of neural networks that operate on graph-structured data",
             "pages": [6, 13, 16, 20],
+            "source": ["19810010135.pdf:p6", "19810010135.pdf:p13"],
             "score": 0.95
         }
 
@@ -74,7 +75,8 @@ class HyperGraphNode:
         aliases:     별칭 리스트 (예: ["GNN", "GNNs"])
         description: 노드 설명
         pages:       이 entity가 등장하는 페이지 번호 리스트 (1-based)
-        source_pages: 원본 PDF와 원본 페이지 추적 정보
+        source:      간결한 출처 식별자 (예: ["file.pdf:p4"]) — evidence block 연결 키
+        source_pages: 원본 PDF와 원본 페이지 추적 상세 정보
         score:       중요도 점수 (0.0 ~ 1.0, LLM이 판단)
     """
     id: str
@@ -82,6 +84,7 @@ class HyperGraphNode:
     aliases: List[str] = field(default_factory=list)
     description: str = ""
     pages: List[int] = field(default_factory=list)
+    source: List[str] = field(default_factory=list)
     source_pages: List[Dict[str, Any]] = field(default_factory=list)
     score: float = 0.0
 
@@ -94,6 +97,7 @@ class HyperGraphNode:
             aliases=list(data.get("aliases", [])),
             description=data.get("description", ""),
             pages=list(data.get("pages", [])),
+            source=list(data.get("source", [])),
             source_pages=list(data.get("source_pages", [])),
             score=float(data.get("score", 0.0)),
         )
@@ -129,6 +133,7 @@ class HyperEdge:
             "description": "GNN uses message passing for neighborhood aggregation",
             "nodes": ["n_001", "n_042", "n_078"],
             "pages": [24, 26],
+            "source": ["19810010135.pdf:p24"],
             "score": 0.90
         }
 
@@ -138,7 +143,8 @@ class HyperEdge:
         description: 관계 설명 (LLM이 생성한 자연어)
         nodes:       연결된 노드 ID 리스트 (최소 2개)
         pages:       이 관계가 등장하는 페이지 번호 리스트 (1-based)
-        source_pages: 원본 PDF와 원본 페이지 추적 정보
+        source:      간결한 출처 식별자 (예: ["file.pdf:p4"]) — evidence block 연결 키
+        source_pages: 원본 PDF와 원본 페이지 추적 상세 정보
         score:       신뢰도 점수 (0.0 ~ 1.0, LLM이 판단)
     """
     id: str
@@ -146,6 +152,7 @@ class HyperEdge:
     description: str
     nodes: List[str]
     pages: List[int] = field(default_factory=list)
+    source: List[str] = field(default_factory=list)
     source_pages: List[Dict[str, Any]] = field(default_factory=list)
     score: float = 0.0
 
@@ -158,6 +165,7 @@ class HyperEdge:
             description=data.get("description", ""),
             nodes=list(data.get("nodes", [])),
             pages=list(data.get("pages", [])),
+            source=list(data.get("source", [])),
             source_pages=list(data.get("source_pages", [])),
             score=float(data.get("score", 0.0)),
         )

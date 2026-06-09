@@ -458,6 +458,7 @@ def _node_from_extracted_data(
         aliases=aliases,
         description=_clean_text(data.get("description", "")),
         pages=[page.page_number],
+        source=[page.source_key],
         source_pages=[_source_location(page)],
         score=score,
     )
@@ -589,6 +590,7 @@ def _node_dict(node: HyperGraphNode) -> Dict[str, Any]:
         "aliases": node.aliases,
         "description": node.description,
         "pages": node.pages,
+        "source": node.source,
         "source_pages": node.source_pages,
         "score": node.score,
     }
@@ -602,6 +604,7 @@ def _edge_dict(edge: HyperEdge) -> Dict[str, Any]:
         "description": edge.description,
         "nodes": edge.nodes,
         "pages": edge.pages,
+        "source": edge.source,
         "source_pages": edge.source_pages,
         "score": edge.score,
     }
@@ -639,6 +642,7 @@ def _edge_from_extracted_data(
         description=_clean_text(data.get("description", "")),
         nodes=node_ids,
         pages=[page.page_number],
+        source=[page.source_key],
         source_pages=[_source_location(page)],
         score=_normalize_score(data.get("score", 0.0)),
     )
@@ -665,6 +669,7 @@ def _merge_node(existing: HyperGraphNode, incoming: HyperGraphNode) -> None:
     existing.aliases = _clean_aliases(alias_candidates, existing.name)
     # pages 합집합
     existing.pages = sorted(set(existing.pages) | set(incoming.pages))
+    existing.source = sorted(set(existing.source) | set(incoming.source))
     existing.source_pages = _merge_source_pages(existing.source_pages, incoming.source_pages)
 
     # 더 높은 score의 description 사용

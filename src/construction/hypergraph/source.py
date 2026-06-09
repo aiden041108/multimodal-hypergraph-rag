@@ -62,6 +62,16 @@ class PageText:
         return self.id
 
     @property
+    def source_key(self) -> str:
+        """간결한 출처 식별자 (evidence block 연결 키).
+
+        예: "19810010135.pdf:p4"
+        """
+        if self.source_pdf_name and self.source_page_number:
+            return f"{self.source_pdf_name}:p{self.source_page_number}"
+        return f"p{self.page_number}"
+
+    @property
     def source_location(self) -> Dict[str, Any]:
         """graph JSON에 남길 source 위치 메타데이터."""
         return {
