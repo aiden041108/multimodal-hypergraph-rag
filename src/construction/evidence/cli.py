@@ -35,7 +35,7 @@ def main() -> None:
     parser.add_argument(
         "--embedding-model",
         default=None,
-        help="Embedding model for candidate expansion. If omitted, EMBEDDING_MODEL is used.",
+        help="Deprecated compatibility option; evidence candidates are same-page hyperedge nodes.",
     )
     args = parser.parse_args()
 

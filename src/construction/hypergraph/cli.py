@@ -28,7 +28,7 @@ def main() -> None:
     parser.add_argument(
         "--embedding-model",
         default=None,
-        help="Embedding model for retrieval-guided node reuse. If omitted, EMBEDDING_MODEL is used.",
+        help="Deprecated compatibility option; construction no longer builds a VDB in this stage.",
     )
     args = parser.parse_args()
 
