@@ -1,10 +1,10 @@
-"""Semantic HyperGraph의 핵심 데이터 모델.
+"""Relational HyperGraph의 핵심 데이터 모델.
 
 이 모듈은 하이퍼그래프를 구성하는 3가지 데이터 구조를 정의합니다:
 
     HyperGraphNode  — 그래프의 노드 (entity)
     HyperEdge       — 그래프의 하이퍼엣지 (n항 관계)
-    SemanticHyperGraph — 노드 + 하이퍼엣지를 합친 전체 그래프
+    RelationalHyperGraph — 노드 + 하이퍼엣지를 합친 전체 그래프
 
 하이퍼그래프 vs 일반 그래프:
     일반 그래프의 edge는 2개 노드만 연결하지만,
@@ -13,7 +13,9 @@
         → 3개 노드(GNN, message passing, neighborhood aggregation)를 하나의 관계로 연결
 
 HYPEREDGE_TYPES:
-    하이퍼엣지의 관계 유형. LLM이 텍스트에서 추출할 때 이 중 하나를 선택합니다:
+    하이퍼엣지의 관계 유형.
+    텍스트에서 추출된 edge는 semantic relation type을 사용하고,
+    VLM에서 생성된 edge는 DLA artifact label을 그대로 사용합니다:
     - definition:   정의 ("X는 Y이다")
     - relation:     일반 관계 ("X는 Y와 관련있다")
     - causal:       인과 ("X 때문에 Y가 발생한다")
@@ -22,8 +24,8 @@ HYPEREDGE_TYPES:
     - comparative:  비교 ("X는 Y보다 Z하다")
     - temporal:     시간순 ("X 이후에 Y가 발생했다")
     - spatial:      공간 ("X는 Y 안에 있다")
-    - evidence:     근거 ("X는 Y를 뒷받침한다")
     - reference:    참조 ("X는 Y를 참조한다")
+    - picture/table/formula/code: VLM-derived artifact relation
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 # LLM이 하이퍼엣지를 추출할 때 사용할 수 있는 관계 유형 집합.
 # 이 집합에 없는 type이 들어오면 validate()에서 에러를 발생시킵니다.
@@ -40,13 +42,19 @@ HYPEREDGE_TYPES = {
     "comparative",
     "conditional",
     "definition",
-    "evidence",
+    "formula",
+    "picture",
     "procedural",
     "reference",
     "relation",
     "spatial",
+    "table",
     "temporal",
+    "code",
 }
+
+ARTIFACT_HYPEREDGE_TYPES = {"picture", "table", "formula", "code"}
+TEXT_HYPEREDGE_TYPES = HYPEREDGE_TYPES - ARTIFACT_HYPEREDGE_TYPES
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -62,43 +70,40 @@ class HyperGraphNode:
         {
             "id": "n_001",
             "name": "Graph Neural Networks",
+            "entity_type": "Concept",
             "aliases": ["GNN", "GNNs"],
             "description": "A class of neural networks that operate on graph-structured data",
-            "pages": [6, 13, 16, 20],
-            "source": ["19810010135.pdf:p6", "19810010135.pdf:p13"],
             "score": 0.95
         }
 
     Attributes:
         id:          고유 식별자 (예: "n_001")
         name:        대표 이름 (예: "Graph Neural Networks")
+        entity_type: entity type
         aliases:     별칭 리스트 (예: ["GNN", "GNNs"])
         description: 노드 설명
-        pages:       이 entity가 등장하는 페이지 번호 리스트 (1-based)
-        source:      간결한 출처 식별자 (예: ["file.pdf:p4"]) — evidence block 연결 키
-        source_pages: 원본 PDF와 원본 페이지 추적 상세 정보
         score:       중요도 점수 (0.0 ~ 1.0, LLM이 판단)
     """
     id: str
     name: str
+    entity_type: str = ""
     aliases: List[str] = field(default_factory=list)
     description: str = ""
-    pages: List[int] = field(default_factory=list)
-    source: List[str] = field(default_factory=list)
-    source_pages: List[Dict[str, Any]] = field(default_factory=list)
     score: float = 0.0
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "HyperGraphNode":
-        """JSON dict에서 HyperGraphNode를 생성합니다."""
+        """JSON dict에서 HyperGraphNode를 생성합니다.
+
+        Legacy node-level page/source fields are intentionally ignored. Source
+        provenance belongs to hyperedges.
+        """
         return cls(
             id=data["id"],
             name=data["name"],
+            entity_type=data.get("entity_type", data.get("type", "")),
             aliases=list(data.get("aliases", [])),
             description=data.get("description", ""),
-            pages=list(data.get("pages", [])),
-            source=list(data.get("source", [])),
-            source_pages=list(data.get("source_pages", [])),
             score=float(data.get("score", 0.0)),
         )
 
@@ -108,8 +113,6 @@ class HyperGraphNode:
             raise ValueError("Node id must not be empty.")
         if not self.name:
             raise ValueError(f"Node '{self.id}' must have a name.")
-        if any(page < 1 for page in self.pages):
-            raise ValueError(f"Node '{self.id}' has invalid page numbers.")
         if not 0.0 <= self.score <= 1.0:
             raise ValueError(f"Node '{self.id}' score must be between 0 and 1.")
 
@@ -133,7 +136,8 @@ class HyperEdge:
             "description": "GNN uses message passing for neighborhood aggregation",
             "nodes": ["n_001", "n_042", "n_078"],
             "pages": [24, 26],
-            "source": ["19810010135.pdf:p24"],
+            "source": [{"pdf": "19810010135.pdf", "page": 24}],
+            "evidence_id": "",
             "score": 0.90
         }
 
@@ -143,8 +147,10 @@ class HyperEdge:
         description: 관계 설명 (LLM이 생성한 자연어)
         nodes:       연결된 노드 ID 리스트 (최소 2개)
         pages:       이 관계가 등장하는 페이지 번호 리스트 (1-based)
-        source:      간결한 출처 식별자 (예: ["file.pdf:p4"]) — evidence block 연결 키
-        source_pages: 원본 PDF와 원본 페이지 추적 상세 정보
+        source:      compact 원본 위치.
+                     Text-derived: [{"pdf": "file.pdf", "page": 4}]
+                     Evidence-derived: [{"pdf": "file.pdf", "page": 4, "crop": 12}]
+        evidence_id: VLM-derived edge가 참조하는 Evidence Block ID
         score:       신뢰도 점수 (0.0 ~ 1.0, LLM이 판단)
     """
     id: str
@@ -152,21 +158,25 @@ class HyperEdge:
     description: str
     nodes: List[str]
     pages: List[int] = field(default_factory=list)
-    source: List[str] = field(default_factory=list)
-    source_pages: List[Dict[str, Any]] = field(default_factory=list)
+    source: List[Dict[str, Any]] = field(default_factory=list)
+    evidence_id: str = ""
     score: float = 0.0
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "HyperEdge":
-        """JSON dict에서 HyperEdge를 생성합니다."""
+        """JSON dict에서 HyperEdge를 생성합니다.
+
+        Legacy ``source_pages`` and string ``source`` values are accepted on
+        read, but new output stores structured source locations in ``source``.
+        """
         return cls(
             id=data["id"],
             type=data["type"],
             description=data.get("description", ""),
             nodes=list(data.get("nodes", [])),
             pages=list(data.get("pages", [])),
-            source=list(data.get("source", [])),
-            source_pages=list(data.get("source_pages", [])),
+            source=_source_locations_from_data(data),
+            evidence_id=str(data.get("evidence_id", "")),
             score=float(data.get("score", 0.0)),
         )
 
@@ -178,8 +188,11 @@ class HyperEdge:
             raise ValueError(f"Unsupported hyperedge type for '{self.id}': {self.type}")
         if not self.description:
             raise ValueError(f"Hyperedge '{self.id}' must have a description.")
-        if len(self.nodes) < 2:
-            raise ValueError(f"Hyperedge '{self.id}' must reference at least two nodes.")
+        min_nodes = 1 if self.type in ARTIFACT_HYPEREDGE_TYPES else 2
+        if len(self.nodes) < min_nodes:
+            raise ValueError(
+                f"Hyperedge '{self.id}' must reference at least {min_nodes} node(s)."
+            )
         if len(set(self.nodes)) != len(self.nodes):
             raise ValueError(f"Hyperedge '{self.id}' has duplicate node references.")
         if any(page < 1 for page in self.pages):
@@ -188,19 +201,61 @@ class HyperEdge:
             raise ValueError(f"Hyperedge '{self.id}' score must be between 0 and 1.")
 
 
+def _source_locations_from_data(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    raw_source = data.get("source", [])
+    if isinstance(raw_source, Mapping):
+        raw_source = [raw_source]
+    if isinstance(raw_source, list) and all(
+        isinstance(item, Mapping) for item in raw_source
+    ):
+        return [dict(item) for item in raw_source]
+
+    legacy_source_pages = data.get("source_pages", [])
+    if isinstance(legacy_source_pages, Mapping):
+        legacy_source_pages = [legacy_source_pages]
+    if isinstance(legacy_source_pages, list) and legacy_source_pages:
+        return [
+            dict(item)
+            for item in legacy_source_pages
+            if isinstance(item, Mapping)
+        ]
+
+    if not isinstance(raw_source, list):
+        raw_source = [raw_source]
+    return [
+        parsed
+        for parsed in (_parse_source_key(str(item)) for item in raw_source)
+        if parsed is not None
+    ]
+
+
+def _parse_source_key(value: str) -> Dict[str, Any] | None:
+    text = value.strip()
+    if not text:
+        return None
+    if ":p" not in text:
+        return {"pdf": text, "page": 0}
+    pdf, raw_page = text.rsplit(":p", 1)
+    try:
+        page = int(raw_page)
+    except ValueError:
+        page = 0
+    return {"pdf": pdf, "page": page}
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 전체 하이퍼그래프
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 @dataclass
-class SemanticHyperGraph:
-    """노드 + 하이퍼엣지로 구성된 전체 semantic hypergraph.
+class RelationalHyperGraph:
+    """노드 + 하이퍼엣지로 구성된 전체 relational hypergraph.
 
     하나의 문서(document_id)에 대한 모든 entity와 관계를 담고 있으며,
     JSON 직렬화, 이분 그래프 변환, 벡터 레코드 생성 등을 지원합니다.
 
-    핵심 JSON 구조 (semantic_hypergraph.json):
+    핵심 JSON 구조 (relational_hypergraph.json):
         {
             "document_id": "20_gnn_1_769c1133fcfe",
             "nodes": [ ... HyperGraphNode 리스트 ... ],
@@ -219,8 +274,8 @@ class SemanticHyperGraph:
     # ── 생성 / 로드 ───────────────────────────────────────────────────
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "SemanticHyperGraph":
-        """JSON dict에서 SemanticHyperGraph를 생성합니다."""
+    def from_dict(cls, data: Dict[str, Any]) -> "RelationalHyperGraph":
+        """JSON dict에서 RelationalHyperGraph를 생성합니다."""
         return cls(
             document_id=data["document_id"],
             nodes=[HyperGraphNode.from_dict(item) for item in data.get("nodes", [])],
@@ -230,8 +285,8 @@ class SemanticHyperGraph:
         )
 
     @classmethod
-    def load(cls, path: str | Path) -> "SemanticHyperGraph":
-        """JSON 파일에서 SemanticHyperGraph를 로드합니다."""
+    def load(cls, path: str | Path) -> "RelationalHyperGraph":
+        """JSON 파일에서 RelationalHyperGraph를 로드합니다."""
         with Path(path).open("r", encoding="utf-8") as handle:
             return cls.from_dict(json.load(handle))
 
@@ -325,9 +380,8 @@ class SemanticHyperGraph:
                     "id": node.id,
                     "text": _entity_embedding_text(node),  # = node.name
                     "name": node.name,
+                    "entity_type": node.entity_type,
                     "aliases": node.aliases,
-                    "pages": node.pages,
-                    "source_pages": node.source_pages,
                     "score": node.score,
                 }
                 for node in self.nodes
@@ -357,7 +411,8 @@ class SemanticHyperGraph:
                     "type": edge.type,
                     "nodes": edge.nodes,
                     "pages": edge.pages,
-                    "source_pages": edge.source_pages,
+                    "source": edge.source,
+                    "evidence_id": edge.evidence_id,
                     "score": edge.score,
                 }
                 for edge in self.hyperedges
@@ -372,7 +427,7 @@ class SemanticHyperGraph:
         """
         node_by_id = {node.id: node for node in self.nodes}
         lines = [
-            f"# Semantic HyperGraph: {self.document_id}",
+            f"# Relational HyperGraph: {self.document_id}",
             "",
             "## Summary",
             "",
@@ -453,7 +508,7 @@ class SemanticHyperGraph:
             - 모든 하이퍼엣지가 참조하는 노드가 실제로 존재
         """
         if not self.document_id:
-            raise ValueError("SemanticHyperGraph document_id must not be empty.")
+            raise ValueError("RelationalHyperGraph document_id must not be empty.")
 
         node_ids = set()
         edge_ids = set()
@@ -518,7 +573,7 @@ def _readable_edge_lines(
     node_by_id: Dict[str, HyperGraphNode],
 ) -> List[str]:
     """하이퍼엣지를 마크다운 줄로 변환합니다."""
-    return [
+    lines = [
         f"### {edge.id}",
         "",
         f"- Type: {edge.type}",
@@ -526,8 +581,11 @@ def _readable_edge_lines(
         f"- Pages: {edge.pages}",
         f"- Description: {edge.description}",
         f"- Nodes: {_readable_edge_nodes(edge, node_by_id)}",
-        "",
     ]
+    if edge.evidence_id:
+        lines.append(f"- Evidence: {edge.evidence_id}")
+    lines.append("")
+    return lines
 
 
 def _readable_edge_nodes(

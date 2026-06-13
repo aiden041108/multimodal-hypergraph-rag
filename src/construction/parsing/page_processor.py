@@ -4,7 +4,7 @@
 
 처리 흐름:
     PDF 디렉토리
-      → PDF별 디렉토리 생성 (<source_dir>/page_0001/, <source_dir>/page_0002/, ...)
+      → PDF별 디렉토리 생성 (<internal_source_dir>/page_0001/, <internal_source_dir>/page_0002/, ...)
       → 각 페이지에서 text.txt, full-page PNG, crops/dla.json, crop PNG 생성
 
 출력 디렉토리 구조 (예: corpus_id = "gnn_..."):
@@ -14,7 +14,7 @@
       │   ├── page_0001/
       │   │   ├── text.txt                     ← PDF에서 추출한 텍스트 (OCR 아님)
       │   │   ├── page_0001.png                ← 전체 페이지 이미지 (150 DPI)
-      │   │   ├── source.json                  ← 원본 PDF/page 추적 정보
+      │   │   ├── source.json                  ← {"pdf": "...", "page": 1}
       │   │   └── crops/
       │   │       ├── dla.json                 ← Docling DLA 분석 결과
       │   │       └── crop_0001_text.png
@@ -122,9 +122,9 @@ def process_manual_directory(
 ) -> DirectoryParseResult:
     """PDF 디렉토리를 하나의 corpus로 파싱합니다.
 
-    디렉토리 안의 PDF들을 순서대로 읽고, 각 PDF 아래에 페이지를
-    data/parsed_pages/<corpus_id>/<source_dir>/page_NNNN 형태로 바로 생성합니다.
-    원본 PDF/page 추적 정보는 각 page_NNNN/source.json과 manifest.json에 남깁니다.
+    디렉토리 바로 아래의 PDF들을 순서대로 읽고, 각 PDF 아래에 페이지를
+    data/parsed_pages/<corpus_id>/<internal_source_dir>/page_NNNN 형태로 생성합니다.
+    저장되는 source reference는 파일명과 PDF 페이지 번호만 남깁니다.
     """
     root = Path(input_dir)
     if not root.exists():
@@ -135,6 +135,7 @@ def process_manual_directory(
     pdf_files = collect_pdfs(root)
     if not pdf_files:
         raise ValueError(f"No PDF files found under: {root}")
+    _validate_unique_pdf_names(pdf_files)
 
     resolved_corpus_id = corpus_id or stable_corpus_id(root, pdf_files)
     output_root = ensure_directory(Path(output_dir) / resolved_corpus_id)
@@ -151,7 +152,6 @@ def process_manual_directory(
 
     manifest = {
         "corpus_id": resolved_corpus_id,
-        "input_dir": str(root),
         "pdf_count": len(pdf_files),
         "sources": [],
         "pages": [],
@@ -178,10 +178,7 @@ def process_manual_directory(
         pages.extend(source_result.pages)
         manifest["sources"].append(
             {
-                "source_document_id": source_result.document_id,
-                "source_dir": source_dir_name,
-                "source_pdf": str(source_result.source_pdf),
-                "source_pdf_name": source_result.source_pdf.name,
+                "pdf": source_result.source_pdf.name,
                 "pages": len(source_result.pages),
             }
         )
@@ -274,17 +271,7 @@ def _process_pdf_into_corpus_pages(
             dla_payload["crop_pngs"] = crop_metadata
             write_json(dla_payload, dla_path)
 
-            source_payload = {
-                "corpus_id": corpus_id,
-                "global_page_number": global_page_number,
-                "global_page_id": global_page_id,
-                "source_document_id": document_id,
-                "source_dir": source_dir_name,
-                "source_pdf": str(source_pdf),
-                "source_pdf_name": source_pdf.name,
-                "source_page_number": source_page_number,
-                "source_page_id": source_page_id,
-            }
+            source_payload = {"pdf": source_pdf.name, "page": source_page_number}
             write_json(source_payload, page_dir / "source.json")
             manifest_pages.append(source_payload)
 
@@ -470,6 +457,19 @@ def _source_dir_name(pdf_path: Path, used_names: set[str]) -> str:
         suffix += 1
     used_names.add(candidate)
     return candidate
+
+
+def _validate_unique_pdf_names(pdf_files: List[Path]) -> None:
+    """Ensure compact {"pdf", "page"} references are unambiguous."""
+    seen: dict[str, Path] = {}
+    for pdf_path in pdf_files:
+        existing = seen.get(pdf_path.name)
+        if existing is not None:
+            raise ValueError(
+                "PDF file names must be unique within a corpus when compact "
+                f"source references are used: {existing} and {pdf_path}"
+            )
+        seen[pdf_path.name] = pdf_path
 
 
 def _page_dirs(root: Path) -> List[Path]:
@@ -727,15 +727,14 @@ def _convert_page_with_docling(
     Args:
         converter:     Docling DocumentConverter 인스턴스
         page_pdf_path: 단일 페이지 PDF 경로 (임시 파일)
-        source_pdf:    원본 PDF 경로 (메타데이터용)
+        source_pdf:    원본 PDF 경로 (파일명 메타데이터용)
         document_id:   문서 고유 ID
         page_number:   1-based 페이지 번호
 
     Returns:
         dict — DLA 분석 결과:
             {
-                "document_id": "20_gnn_1_769c1133fcfe",
-                "source_pdf": "/path/to/20-gnn-1.pdf",
+                "pdf": "20-gnn-1.pdf",
                 "page_number": 1,
                 "parser": "docling",
                 "ocr_policy": "disabled_when_supported",
@@ -746,9 +745,7 @@ def _convert_page_with_docling(
     docling_document = result.document
 
     return {
-        "document_id": document_id,
-        "source_pdf": str(source_pdf),
-        "source_page_pdf": str(page_pdf_path),
+        "pdf": source_pdf.name,
         "page_number": page_number,
         "parser": "docling",
         "ocr_policy": "disabled_when_supported",
@@ -834,10 +831,10 @@ def _write_dla_crop_pngs(
         pixmap.save(str(crop_path))
 
         crop_metadata.append(
-            {
-                "index": crop_index,
-                "path": str(crop_path),
-                "label": candidate.get("label") or "region",
+                {
+                    "index": crop_index,
+                    "path": crop_path.name,
+                    "label": candidate.get("label") or "region",
                 "bbox": {
                     "x0": rect.x0,
                     "y0": rect.y0,

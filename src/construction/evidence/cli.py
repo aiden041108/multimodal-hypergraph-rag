@@ -1,4 +1,4 @@
-"""Command line entry point for raw Evidence Block construction."""
+"""Command line entry point for Evidence Block construction + graph linking."""
 
 from __future__ import annotations
 
@@ -12,12 +12,11 @@ from .builder import build_evidence_blocks_from_parsed_pages
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PARSED_PAGES_ROOT = PROJECT_ROOT / "data" / "parsed_pages"
 EVIDENCE_BLOCKS_ROOT = PROJECT_ROOT / "data" / "evidence_blocks"
-DEFAULT_OCR_LANG = "eng"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build raw Evidence Blocks for one parsed document directory."
+        description="Build visual Evidence Blocks and linked Relational HyperGraph."
     )
     parser.add_argument(
         "document_dir",
@@ -27,6 +26,16 @@ def main() -> None:
         "--model",
         default=None,
         help="OpenAI model for VLM descriptions. If omitted, LLM_MODEL from .env is used.",
+    )
+    parser.add_argument(
+        "--hypergraph-path",
+        default=None,
+        help="Path to relational_hypergraph.json. If omitted, uses data/hypergraphs/<document_dir>/relational_hypergraph.json.",
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default=None,
+        help="Embedding model for candidate expansion. If omitted, EMBEDDING_MODEL is used.",
     )
     args = parser.parse_args()
 
@@ -43,10 +52,9 @@ def main() -> None:
     output_path = build_evidence_blocks_from_parsed_pages(
         parsed_dir=parsed_dir,
         output_dir=EVIDENCE_BLOCKS_ROOT,
-        use_ocr=True,
-        ocr_lang=DEFAULT_OCR_LANG,
-        use_vlm=True,
+        hypergraph_path=args.hypergraph_path,
         vlm_model=model,
+        embedding_model=args.embedding_model or os.environ.get("EMBEDDING_MODEL"),
     )
     print(f"Wrote Evidence Blocks: {output_path}")
 

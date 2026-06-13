@@ -1,19 +1,18 @@
-"""End-to-end pipeline: PDF directory → Parsing → HyperGraph → Evidence Blocks → Enrichment.
+"""End-to-end pipeline: PDF directory → Parsing → HyperGraph → Evidence Blocks + Linking.
 
-이 모듈은 PDF 디렉토리를 입력받아 4단계 파이프라인을 corpus 단위로 실행합니다.
-디렉토리 입력의 모든 PDF를 하나의 corpus로 묶어 graph/EB/enrichment를 하나만 만듭니다.
+이 모듈은 PDF 디렉토리를 입력받아 3단계 파이프라인을 corpus 단위로 실행합니다.
+디렉토리 입력의 모든 PDF를 하나의 corpus로 묶어 graph/EB/linked graph를 하나만 만듭니다.
 
-Pipeline 4 Stages:
-    [1/4] Parsing       — PDF에서 페이지별 텍스트 + DLA layout crop 추출
-    [2/4] HyperGraph    — 텍스트에서 semantic hypergraph 구축 (LLM 사용)
-    [3/4] Evidence       — layout crop에서 evidence block 생성 (OCR + VLM)
-    [4/4] Enrichment    — hypergraph + evidence를 연결해 enriched graph 생성
+Pipeline 3 Stages:
+    [1/3] Parsing       — PDF에서 페이지별 텍스트 + DLA layout crop 추출
+    [2/3] HyperGraph    — 텍스트에서 relational hypergraph 구축 (LLM 사용)
+    [3/3] Evidence       — visual/structural crop에서 EB 생성 + graph linking
 
 각 단계의 출력이 이미 존재하면 자동으로 건너뜁니다.
 
 Usage:
     python -m src.run <pdf_directory>                     # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
-    python -m src.run <pdf_directory> --model openai/gpt-5.4
+    python -m src.run <pdf_directory> --model gpt-4o
 """
 
 from __future__ import annotations
@@ -53,12 +52,12 @@ def main() -> None:
 
     Args (CLI):
         input_dir: PDF가 들어있는 디렉토리 경로
-        --model:    LLM 모델명 (예: "openai/gpt-5.4"). 생략 시 .env의 LLM_MODEL 사용
+        --model:    LLM 모델명 (예: "gpt-4o"). 생략 시 .env의 LLM_MODEL 사용
     """
     parser = argparse.ArgumentParser(
         description=(
             "End-to-end corpus pipeline: PDF directory → Parsed Pages → one HyperGraph "
-            "→ one Evidence Block set → one Enrichment."
+            "→ one Evidence Block set + linked Relational HyperGraph."
         )
     )
     parser.add_argument(
@@ -84,7 +83,7 @@ def main() -> None:
         print(f"ERROR: Expected a directory containing PDFs: {input_dir}", file=sys.stderr)
         sys.exit(1)
 
-    # 디렉토리 하위의 모든 .pdf 파일을 재귀적으로 찾습니다.
+    # 입력 디렉토리 바로 아래의 .pdf 파일을 찾습니다.
     pdf_files = _collect_pdfs(input_dir)
     if not pdf_files:
         print(f"ERROR: No PDF files found in {input_dir}", file=sys.stderr)
@@ -134,7 +133,7 @@ def main() -> None:
 
 
 def _collect_pdfs(input_path: Path) -> List[Path]:
-    """디렉토리에서 PDF 파일 목록을 수집합니다."""
+    """디렉토리 바로 아래의 PDF 파일 목록을 수집합니다."""
     from src.construction.parsing.io import collect_pdfs
 
     return collect_pdfs(input_path)
@@ -167,13 +166,12 @@ def _process_corpus_pipeline(
     model: str,
     embedding_model: str,
 ) -> dict:
-    """하나의 corpus를 4단계 파이프라인에 통과시킵니다."""
+    """하나의 corpus를 3단계 파이프라인에 통과시킵니다."""
     started_at = time.time()
     try:
         _stage_parse_corpus(pipeline_run)
         _stage_build_hypergraph(pipeline_run.corpus_id, model, embedding_model)
-        _stage_build_evidence(pipeline_run.corpus_id, model)
-        _stage_enrich_corpus(pipeline_run.corpus_id, model, embedding_model)
+        _stage_build_evidence(pipeline_run.corpus_id, model, embedding_model)
     except Exception as error:
         elapsed = time.time() - started_at
         print(f"  ✗ Corpus {pipeline_run.corpus_id} FAILED: {error}")
@@ -200,7 +198,7 @@ def _stage_parse_corpus(pipeline_run: PipelineRun) -> None:
     manifest_path = _parsed_manifest_path(pipeline_run.corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [1/4] Parsing PDFs into corpus pages")
+    print(f"  [1/3] Parsing PDFs into corpus pages")
     print(f"{'─' * 70}")
 
     if _has_complete_parsed_pages(parsed_root) and manifest_path.exists():
@@ -220,7 +218,7 @@ def _stage_build_hypergraph(corpus_id: str, model: str, embedding_model: str) ->
     hypergraph_path = _hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [2/4] HyperGraph Construction — one graph for corpus")
+    print(f"  [2/3] Relational HyperGraph Construction — one graph for corpus")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
@@ -236,51 +234,33 @@ def _stage_build_hypergraph(corpus_id: str, model: str, embedding_model: str) ->
         raise FileNotFoundError(f"HyperGraph not found: {hypergraph_path}")
 
 
-def _stage_build_evidence(corpus_id: str, model: str) -> None:
-    """Stage 3: corpus 전체 parsed pages에서 evidence block 하나를 구축합니다."""
+def _stage_build_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
+    """Stage 3: corpus 전체 parsed pages에서 evidence block과 linked graph를 구축합니다."""
     parsed_pages_dir = _parsed_pages_dir(corpus_id)
+    hypergraph_path = _hypergraph_path(corpus_id)
     evidence_path = _evidence_path(corpus_id)
+    linked_graph_path = _linked_hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [3/4] Evidence Block Construction — one EB set for corpus")
+    print(f"  [3/3] Evidence Construction + Graph Linking")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
         raise FileNotFoundError(f"Parsed pages not found: {parsed_pages_dir}")
-    if evidence_path.exists():
-        print(f"  SKIPPED (exists): {evidence_path}")
-        return
-
-    stage_start = time.time()
-    _run_evidence(corpus_id, model)
-    print(f"  → Completed in {time.time() - stage_start:.1f}s")
-    if not evidence_path.exists():
-        raise FileNotFoundError(f"Evidence Blocks not found: {evidence_path}")
-
-
-def _stage_enrich_corpus(corpus_id: str, model: str, embedding_model: str) -> None:
-    """Stage 4: corpus graph와 corpus evidence를 연결합니다."""
-    hypergraph_path = _hypergraph_path(corpus_id)
-    evidence_path = _evidence_path(corpus_id)
-    enriched_path = _enriched_path(corpus_id)
-
-    print(f"\n{'─' * 70}")
-    print(f"  [4/4] Enrichment — one enriched graph for corpus")
-    print(f"{'─' * 70}")
-
     if not hypergraph_path.exists():
         raise FileNotFoundError(f"HyperGraph not found: {hypergraph_path}")
-    if not evidence_path.exists():
-        raise FileNotFoundError(f"Evidence Blocks not found: {evidence_path}")
-    if enriched_path.exists():
-        print(f"  SKIPPED (exists): {enriched_path}")
+    if evidence_path.exists() and linked_graph_path.exists():
+        print(f"  SKIPPED (exists): {evidence_path}")
+        print(f"  SKIPPED (exists): {linked_graph_path}")
         return
 
     stage_start = time.time()
-    _run_enrichment(corpus_id, model, embedding_model)
+    _run_evidence(corpus_id, model, embedding_model)
     print(f"  → Completed in {time.time() - stage_start:.1f}s")
-    if not enriched_path.exists():
-        raise FileNotFoundError(f"Enriched graph not found: {enriched_path}")
+    if not evidence_path.exists():
+        raise FileNotFoundError(f"Evidence Blocks not found: {evidence_path}")
+    if not linked_graph_path.exists():
+        raise FileNotFoundError(f"Linked Relational HyperGraph not found: {linked_graph_path}")
 
 
 def _stable_corpus_id(input_path: Path, pdf_files: List[Path]) -> str:
@@ -308,8 +288,8 @@ def _parsed_manifest_path(corpus_id: str) -> Path:
 
 
 def _hypergraph_path(corpus_id: str) -> Path:
-    """corpus semantic_hypergraph.json 경로."""
-    return PROJECT_ROOT / "data" / "hypergraphs" / corpus_id / "semantic_hypergraph.json"
+    """corpus relational_hypergraph.json 경로."""
+    return PROJECT_ROOT / "data" / "hypergraphs" / corpus_id / "relational_hypergraph.json"
 
 
 def _evidence_path(corpus_id: str) -> Path:
@@ -317,9 +297,15 @@ def _evidence_path(corpus_id: str) -> Path:
     return PROJECT_ROOT / "data" / "evidence_blocks" / corpus_id / "evidence_blocks.json"
 
 
-def _enriched_path(corpus_id: str) -> Path:
-    """corpus enriched_hypergraph.json 경로."""
-    return PROJECT_ROOT / "data" / "enrichment" / corpus_id / "enriched_hypergraph.json"
+def _linked_hypergraph_path(corpus_id: str) -> Path:
+    """corpus linked_relational_hypergraph.json 경로."""
+    return (
+        PROJECT_ROOT
+        / "data"
+        / "evidence_blocks"
+        / corpus_id
+        / "linked_relational_hypergraph.json"
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -352,7 +338,7 @@ def _run_parsing_directory(pipeline_run: PipelineRun) -> Path:
 
 
 def _run_hypergraph(corpus_id: str, model: str, embedding_model: str) -> None:
-    """Stage 2: corpus 페이지 텍스트에서 semantic hypergraph를 하나 구축합니다.
+    """Stage 2: corpus 페이지 텍스트에서 relational hypergraph를 하나 구축합니다.
 
     각 페이지의 text.txt를 순차적으로 LLM에 보내 entity/relation을 추출합니다.
     이전 페이지에서 추출된 노드는 VDB로 검색해 중복을 방지합니다.
@@ -375,11 +361,11 @@ def _run_hypergraph(corpus_id: str, model: str, embedding_model: str) -> None:
     )
 
 
-def _run_evidence(corpus_id: str, model: str) -> None:
-    """Stage 3: corpus layout crop에서 evidence block set 하나를 생성합니다.
+def _run_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
+    """Stage 3: corpus layout crop에서 evidence block과 linked graph를 생성합니다.
 
-    각 crop에 대해 OCR(text류) 또는 VLM(figure류)을 적용해
-    텍스트 설명을 추출하고, evidence block으로 구조화합니다.
+    visual/structural crop에 대해 VLM relational projection을 적용하고,
+    결과 hyperedge를 기존 Relational HyperGraph 노드에 연결합니다.
 
     Args:
         corpus_id: corpus 고유 ID
@@ -389,43 +375,13 @@ def _run_evidence(corpus_id: str, model: str) -> None:
 
     parsed_pages_dir = PROJECT_ROOT / "data" / "parsed_pages" / corpus_id
     output_dir = PROJECT_ROOT / "data" / "evidence_blocks"
+    hypergraph_path = _hypergraph_path(corpus_id)
 
     build_evidence_blocks_from_parsed_pages(
         parsed_dir=str(parsed_pages_dir),
         output_dir=str(output_dir),
-        use_ocr=True,       # Tesseract OCR 항상 사용
-        use_vlm=True,       # VLM(figure 설명) 항상 사용
-        vlm_model=model,
-    )
-
-
-def _run_enrichment(corpus_id: str, model: str, embedding_model: str) -> None:
-    """Stage 4: corpus hypergraph + evidence를 연결해 enriched graph를 생성합니다.
-
-    각 evidence block을 VDB로 관련 노드/엣지와 매칭한 뒤,
-    LLM이 SUPPORT/REINFORCE/DISCOVER 역할을 판단합니다.
-    결과로 evidence_claims가 각 하이퍼엣지에 추가됩니다.
-
-    Args:
-        corpus_id:       corpus 고유 ID
-        model:           LLM 모델명
-        embedding_model: 임베딩 모델명 (evidence-graph 매칭용)
-    """
-    from src.construction.enrichment.builder import enrich_hypergraph_with_evidence
-
-    hypergraph_path = (
-        PROJECT_ROOT / "data" / "hypergraphs" / corpus_id / "semantic_hypergraph.json"
-    )
-    evidence_path = (
-        PROJECT_ROOT / "data" / "evidence_blocks" / corpus_id / "evidence_blocks.json"
-    )
-    output_dir = PROJECT_ROOT / "data" / "enrichment"
-
-    enrich_hypergraph_with_evidence(
         hypergraph_path=hypergraph_path,
-        evidence_blocks_path=evidence_path,
-        output_dir=output_dir,
-        model=model,
+        vlm_model=model,
         embedding_model=embedding_model,
     )
 
@@ -442,7 +398,7 @@ def _load_dotenv(env_path: Path) -> None:
     빈 줄, 주석(#으로 시작), '='가 없는 줄은 무시합니다.
 
     .env 예시:
-        LLM_MODEL=openai/gpt-5.4
+        LLM_MODEL=gpt-4o
         EMBEDDING_MODEL=BAAI/bge-m3
         LITELLM_API_KEY=sk-xxx
         LITELLM_BASE_URL=http://10.253.9.117:4000/

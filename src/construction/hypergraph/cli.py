@@ -1,4 +1,4 @@
-"""Command line entry point for Semantic HyperGraph construction."""
+"""Command line entry point for Relational HyperGraph construction."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ HYPERGRAPHS_ROOT = PROJECT_ROOT / "data" / "hypergraphs"
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build a Semantic HyperGraph for one parsed document directory."
+        description="Build a Relational HyperGraph for one parsed document directory."
     )
     parser.add_argument(
         "document_dir",
@@ -50,7 +50,7 @@ def main() -> None:
         model=model,
         embedding_model=args.embedding_model or os.environ.get("EMBEDDING_MODEL"),
     )
-    print(f"Wrote Semantic HyperGraph: {graph_path}")
+    print(f"Wrote Relational HyperGraph: {graph_path}")
 
 
 def load_dotenv(env_path: Path) -> None:

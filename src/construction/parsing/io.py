@@ -121,10 +121,10 @@ def resolve_input_path(value: str | Path, project_root: Path | None = None) -> P
 
 
 def collect_pdfs(input_dir: str | Path) -> List[Path]:
-    """PDF 디렉토리에서 처리 대상 PDF 목록을 수집합니다."""
+    """PDF 디렉토리 바로 아래의 처리 대상 PDF 목록을 수집합니다."""
     path = Path(input_dir)
     if path.is_dir():
-        return sorted(pdf.resolve() for pdf in path.rglob("*.pdf"))
+        return sorted(pdf.resolve() for pdf in path.glob("*.pdf"))
     return []
 
 
