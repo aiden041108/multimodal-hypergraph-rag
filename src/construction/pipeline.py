@@ -12,7 +12,7 @@ Pipeline 3 Stages:
 
 Usage:
     python -m src.run <pdf_directory>                     # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
-    python -m src.run <pdf_directory> --model gpt-4o
+    python -m src.run <pdf_directory> --model gpt-4o       # evidence/VLM model override
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
+
+from src.construction._dotenv import load_dotenv
 
 # PROJECT_ROOT: 프로젝트 최상위 디렉토리 경로.
 # 이 파일 위치: src/construction/pipeline.py → parents[2] = 프로젝트 루트
@@ -52,7 +54,7 @@ def main() -> None:
 
     Args (CLI):
         input_dir: PDF가 들어있는 디렉토리 경로
-        --model:    LLM 모델명 (예: "gpt-4o"). 생략 시 .env의 LLM_MODEL 사용
+        --model:    evidence/VLM 모델명. HyperGraph construction은 gpt-4o 고정
     """
     parser = argparse.ArgumentParser(
         description=(
@@ -67,13 +69,13 @@ def main() -> None:
     parser.add_argument(
         "--model",
         default=None,
-        help="LLM model override. If omitted, uses LLM_MODEL from .env.",
+        help="Evidence/VLM model override. HyperGraph construction always uses gpt-4o.",
     )
     args = parser.parse_args()
 
     # .env 파일에서 API 키, 모델명 등 환경변수를 로드합니다.
     # 이미 시스템 환경변수에 설정된 값은 덮어쓰지 않습니다.
-    _load_dotenv(PROJECT_ROOT / ".env")
+    load_dotenv(PROJECT_ROOT / ".env")
 
     input_dir = _resolve_input_dir(args.input_dir)
     if not input_dir.exists():
@@ -90,10 +92,10 @@ def main() -> None:
         sys.exit(1)
     pipeline_run = _make_pipeline_run(input_dir, pdf_files)
 
-    # LLM 모델명 결정 우선순위: CLI --model > .env LLM_MODEL > 기본값 "gpt-4o"
+    from src.construction.hypergraph.builder import HYPERGRAPH_LLM_MODEL
+
+    # Evidence/VLM 모델명 결정 우선순위: CLI --model > .env LLM_MODEL > 기본값 "gpt-4o"
     model = args.model or os.environ.get("LLM_MODEL", "gpt-4o")
-    # 임베딩 모델명: .env EMBEDDING_MODEL 또는 기본값 "BAAI/bge-m3"
-    embedding_model = os.environ.get("EMBEDDING_MODEL", "BAAI/bge-m3")
 
     # ── 파이프라인 시작 배너 출력 ──
     print("=" * 70)
@@ -102,8 +104,8 @@ def main() -> None:
     print(f"  Input dir:      {input_dir}")
     print(f"  PDFs found:     {len(pdf_files)}")
     print(f"  Corpus ID:      {pipeline_run.corpus_id}")
-    print(f"  LLM Model:      {model}")
-    print(f"  Embedding:      {embedding_model}")
+    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (fixed)")
+    print(f"  Evidence/VLM:   {model}")
     print("=" * 70)
 
     all_start = time.time()
@@ -111,7 +113,6 @@ def main() -> None:
     result = _process_corpus_pipeline(
         pipeline_run=pipeline_run,
         model=model,
-        embedding_model=embedding_model,
     )
 
     # ── 최종 요약 출력 ──
@@ -164,14 +165,13 @@ def _process_corpus_pipeline(
     *,
     pipeline_run: PipelineRun,
     model: str,
-    embedding_model: str,
 ) -> dict:
     """하나의 corpus를 3단계 파이프라인에 통과시킵니다."""
     started_at = time.time()
     try:
         _stage_parse_corpus(pipeline_run)
-        _stage_build_hypergraph(pipeline_run.corpus_id, model, embedding_model)
-        _stage_build_evidence(pipeline_run.corpus_id, model, embedding_model)
+        _stage_build_hypergraph(pipeline_run.corpus_id)
+        _stage_build_evidence(pipeline_run.corpus_id, model)
     except Exception as error:
         elapsed = time.time() - started_at
         print(f"  ✗ Corpus {pipeline_run.corpus_id} FAILED: {error}")
@@ -212,7 +212,7 @@ def _stage_parse_corpus(pipeline_run: PipelineRun) -> None:
         raise FileNotFoundError(f"Incomplete parsed corpus pages found: {parsed_root}")
 
 
-def _stage_build_hypergraph(corpus_id: str, model: str, embedding_model: str) -> None:
+def _stage_build_hypergraph(corpus_id: str) -> None:
     """Stage 2: corpus 전체 parsed pages에서 그래프 하나를 구축합니다."""
     parsed_pages_dir = _parsed_pages_dir(corpus_id)
     hypergraph_path = _hypergraph_path(corpus_id)
@@ -228,14 +228,14 @@ def _stage_build_hypergraph(corpus_id: str, model: str, embedding_model: str) ->
         return
 
     stage_start = time.time()
-    _run_hypergraph(corpus_id, model, embedding_model)
+    _run_hypergraph(corpus_id)
     print(f"  → Completed in {time.time() - stage_start:.1f}s")
     if not hypergraph_path.exists():
         raise FileNotFoundError(f"HyperGraph not found: {hypergraph_path}")
 
 
-def _stage_build_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
-    """Stage 3: corpus 전체 parsed pages에서 evidence block과 linked graph를 구축합니다."""
+def _stage_build_evidence(corpus_id: str, model: str) -> None:
+    """"""
     parsed_pages_dir = _parsed_pages_dir(corpus_id)
     hypergraph_path = _hypergraph_path(corpus_id)
     evidence_path = _evidence_path(corpus_id)
@@ -255,7 +255,7 @@ def _stage_build_evidence(corpus_id: str, model: str, embedding_model: str) -> N
         return
 
     stage_start = time.time()
-    _run_evidence(corpus_id, model, embedding_model)
+    _run_evidence(corpus_id, model)
     print(f"  → Completed in {time.time() - stage_start:.1f}s")
     if not evidence_path.exists():
         raise FileNotFoundError(f"Evidence Blocks not found: {evidence_path}")
@@ -337,16 +337,16 @@ def _run_parsing_directory(pipeline_run: PipelineRun) -> Path:
     return result.output_root
 
 
-def _run_hypergraph(corpus_id: str, model: str, embedding_model: str) -> None:
+def _run_hypergraph(corpus_id: str) -> None:
     """Stage 2: corpus 페이지 텍스트에서 relational hypergraph를 하나 구축합니다.
 
     각 페이지의 text.txt를 순차적으로 LLM에 보내 entity/relation을 추출합니다.
-    이전 페이지에서 추출된 노드는 VDB로 검색해 중복을 방지합니다.
+    이 단계는 text-derived 1차 그래프 구축만 수행하며, retrieval 기반 후보
+    dedup은 사용하지 않습니다. 반복 entity는 로컬 병합 규칙으로 정리합니다.
+    hypergraph builder는 내부 고정 모델(gpt-4o)을 사용합니다.
 
     Args:
         corpus_id:       corpus 고유 ID
-        model:           LLM 모델명
-        embedding_model: 임베딩 모델명 (VDB용)
     """
     from src.construction.hypergraph.builder import build_hypergraph_from_parsed_pages
 
@@ -356,12 +356,10 @@ def _run_hypergraph(corpus_id: str, model: str, embedding_model: str) -> None:
     build_hypergraph_from_parsed_pages(
         parsed_dir=str(parsed_pages_dir),
         output_dir=str(output_dir),
-        model=model,
-        embedding_model=embedding_model,
     )
 
 
-def _run_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
+def _run_evidence(corpus_id: str, model: str) -> None:
     """Stage 3: corpus layout crop에서 evidence block과 linked graph를 생성합니다.
 
     visual/structural crop에 대해 VLM relational projection을 적용하고,
@@ -369,7 +367,7 @@ def _run_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
 
     Args:
         corpus_id: corpus 고유 ID
-        model:       VLM 모델명 (figure 설명 생성용)
+        model:     VLM 모델명 (figure 설명 생성용)
     """
     from src.construction.evidence.builder import build_evidence_blocks_from_parsed_pages
 
@@ -382,44 +380,12 @@ def _run_evidence(corpus_id: str, model: str, embedding_model: str) -> None:
         output_dir=str(output_dir),
         hypergraph_path=hypergraph_path,
         vlm_model=model,
-        embedding_model=embedding_model,
     )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # .env 로더
 # ═══════════════════════════════════════════════════════════════════════════
-
-
-def _load_dotenv(env_path: Path) -> None:
-    """프로젝트 루트의 .env 파일에서 환경변수를 로드합니다.
-
-    이미 시스템 환경변수에 설정된 키는 덮어쓰지 않습니다.
-    빈 줄, 주석(#으로 시작), '='가 없는 줄은 무시합니다.
-
-    .env 예시:
-        LLM_MODEL=gpt-4o
-        EMBEDDING_MODEL=BAAI/bge-m3
-        LITELLM_API_KEY=sk-xxx
-        LITELLM_BASE_URL=http://10.253.9.117:4000/
-
-    Args:
-        env_path: .env 파일의 절대 경로
-    """
-    if not env_path.exists():
-        return
-    with env_path.open("r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            line = raw_line.strip()
-            # 빈 줄, 주석, '='가 없는 줄은 건너뜀
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            key = key.strip()
-            value = value.strip().strip("\"'")  # 따옴표 제거
-            # 이미 설정된 환경변수는 덮어쓰지 않음
-            if key not in os.environ:
-                os.environ[key] = value
 
 
 if __name__ == "__main__":
