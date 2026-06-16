@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-from typing import Optional
+
+from src.construction._dotenv import load_dotenv
 
 from .builder import build_evidence_blocks_from_parsed_pages
 
@@ -32,11 +33,6 @@ def main() -> None:
         default=None,
         help="Path to relational_hypergraph.json. If omitted, uses data/hypergraphs/<document_dir>/relational_hypergraph.json.",
     )
-    parser.add_argument(
-        "--embedding-model",
-        default=None,
-        help="Deprecated compatibility option; evidence candidates are same-page hyperedge nodes.",
-    )
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
@@ -54,28 +50,8 @@ def main() -> None:
         output_dir=EVIDENCE_BLOCKS_ROOT,
         hypergraph_path=args.hypergraph_path,
         vlm_model=model,
-        embedding_model=args.embedding_model or os.environ.get("EMBEDDING_MODEL"),
     )
     print(f"Wrote Evidence Blocks: {output_path}")
-
-
-def load_dotenv(env_path: Path) -> None:
-    if not env_path.exists():
-        return
-
-    with env_path.open("r", encoding="utf-8") as handle:
-        for raw_line in handle:
-            key, value = parse_env_line(raw_line)
-            if key is not None and key not in os.environ:
-                os.environ[key] = value
-
-
-def parse_env_line(raw_line: str) -> tuple[Optional[str], str]:
-    line = raw_line.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        return None, ""
-    key, value = line.split("=", 1)
-    return key.strip(), value.strip().strip("\"'")
 
 
 if __name__ == "__main__":

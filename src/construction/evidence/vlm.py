@@ -97,6 +97,10 @@ def _vlm_response_format() -> dict[str, Any]:
                             "additionalProperties": False,
                             "properties": {
                                 "description": {"type": "string"},
+                                "entity_ids": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
                                 "node_ids": {
                                     "type": "array",
                                     "items": {"type": "string"},
@@ -107,7 +111,7 @@ def _vlm_response_format() -> dict[str, Any]:
                                     "maximum": 1.0,
                                 },
                             },
-                            "required": ["description", "node_ids", "score"],
+                            "required": ["description", "entity_ids", "node_ids", "score"],
                         },
                     },
                 },
@@ -123,7 +127,22 @@ def _normalize_result(result: Mapping[str, Any]) -> dict[str, Any]:
         hyperedges = []
     return {
         "skip": bool(result.get("skip", False)),
-        "hyperedges": [item for item in hyperedges if isinstance(item, Mapping)],
+        "hyperedges": [_normalize_hyperedge(item) for item in hyperedges if isinstance(item, Mapping)],
+    }
+
+
+def _normalize_hyperedge(item: Mapping[str, Any]) -> dict[str, Any]:
+    entity_ids = item.get("entity_ids", item.get("node_ids", []))
+    node_ids = item.get("node_ids", entity_ids)
+    if not isinstance(entity_ids, list):
+        entity_ids = []
+    if not isinstance(node_ids, list):
+        node_ids = []
+    return {
+        "description": str(item.get("description", "")).strip(),
+        "entity_ids": [str(entity_id) for entity_id in entity_ids],
+        "node_ids": [str(node_id) for node_id in node_ids],
+        "score": item.get("score", 0.0),
     }
 
 

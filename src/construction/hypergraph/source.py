@@ -1,4 +1,14 @@
-"""Load page text records for hypergraph construction."""
+"""Parsed page discovery and source metadata helpers.
+
+Provides:
+    PageText       — dataclass for one parsed page (text + provenance)
+    load_page_texts — load non-empty page text sorted by corpus order
+
+Shared page-resolution utilities used by both the hypergraph builder
+and the evidence builder:
+    iter_page_dirs, page_number_from_dir, read_source_metadata,
+    manifest_order, source_ref, global_page_number
+"""
 
 from __future__ import annotations
 
@@ -45,8 +55,8 @@ def load_page_texts(parsed_dir: str | Path) -> List[PageText]:
     if not root.exists():
         raise FileNotFoundError(f"Parsed directory not found: {root}")
 
-    page_dirs = _iter_page_dirs(root)
-    manifest_order = _manifest_order(root)
+    page_dirs = iter_page_dirs(root)
+    order = manifest_order(root)
     pages: list[PageText] = []
     for index, page_dir in enumerate(page_dirs, start=1):
         text_path = page_dir / "text.txt"
@@ -56,12 +66,12 @@ def load_page_texts(parsed_dir: str | Path) -> List[PageText]:
         if not text.strip():
             continue
 
-        local_page = _page_number_from_dir(page_dir)
-        metadata = _read_source_metadata(page_dir)
-        pdf, source_page = _source_ref(metadata, page_dir, local_page)
-        global_page = _global_page_number(
+        local_page = page_number_from_dir(page_dir)
+        metadata = read_source_metadata(page_dir)
+        pdf, source_page = source_ref(metadata, page_dir, local_page)
+        global_page = global_page_number(
             metadata,
-            manifest_order.get((pdf, source_page), index),
+            order.get((pdf, source_page), index),
         )
         pages.append(
             PageText(
@@ -77,7 +87,17 @@ def load_page_texts(parsed_dir: str | Path) -> List[PageText]:
     return sorted(pages, key=lambda page: page.page_number)
 
 
-def _iter_page_dirs(root: Path) -> list[Path]:
+# ---------------------------------------------------------------------------
+# Page directory discovery
+# ---------------------------------------------------------------------------
+
+
+def iter_page_dirs(root: Path) -> list[Path]:
+    """Return sorted page_* directories under *root*.
+
+    Tries direct children first; falls back to nested
+    ``<source_dir>/page_*`` layout.
+    """
     direct = [path for path in root.glob("page_*") if path.is_dir()]
     if direct:
         return sorted(direct, key=lambda path: (_page_sort_number(path), str(path)))
@@ -97,17 +117,24 @@ def _iter_page_dirs(root: Path) -> list[Path]:
 
 
 def _page_sort_number(page_dir: Path) -> int:
-    metadata = _read_source_metadata(page_dir)
+    """Sort key: prefer global_page_number from metadata, else dir number."""
+    metadata = read_source_metadata(page_dir)
     value = metadata.get("global_page_number")
     if value is not None:
         try:
             return int(value)
         except (TypeError, ValueError):
             pass
-    return _page_number_from_dir(page_dir)
+    return page_number_from_dir(page_dir)
 
 
-def _read_source_metadata(page_dir: Path) -> dict[str, Any]:
+# ---------------------------------------------------------------------------
+# Source metadata helpers
+# ---------------------------------------------------------------------------
+
+
+def read_source_metadata(page_dir: Path) -> dict[str, Any]:
+    """Read ``source.json`` from a page directory, or return ``{}``."""
     source_path = page_dir / "source.json"
     if not source_path.exists():
         return {}
@@ -115,7 +142,8 @@ def _read_source_metadata(page_dir: Path) -> dict[str, Any]:
         return json.load(handle)
 
 
-def _manifest_order(root: Path) -> dict[tuple[str, int], int]:
+def manifest_order(root: Path) -> dict[tuple[str, int], int]:
+    """Build a ``(pdf, page) → global_page_number`` map from ``manifest.json``."""
     manifest_path = root / "manifest.json"
     if not manifest_path.exists():
         return {}
@@ -129,16 +157,17 @@ def _manifest_order(root: Path) -> dict[tuple[str, int], int]:
     for index, item in enumerate(manifest.get("pages", []) or [], start=1):
         if not isinstance(item, Mapping):
             continue
-        pdf, page = _source_ref(item, root, index)
+        pdf, page = source_ref(item, root, index)
         order[(pdf, page)] = int(item.get("global_page_number", index))
     return order
 
 
-def _source_ref(
+def source_ref(
     metadata: Mapping[str, Any],
     page_dir: Path,
     fallback_page: int,
 ) -> tuple[str, int]:
+    """Extract ``(pdf_name, page_number)`` from source metadata."""
     pdf = str(
         metadata.get("pdf")
         or metadata.get("source_pdf_name")
@@ -154,7 +183,8 @@ def _source_ref(
     return pdf, int(page_value)
 
 
-def _global_page_number(metadata: Mapping[str, Any], fallback: int) -> int:
+def global_page_number(metadata: Mapping[str, Any], fallback: int) -> int:
+    """Return the global page number from metadata, or *fallback*."""
     value = metadata.get("global_page_number")
     if value is None:
         return fallback
@@ -164,7 +194,8 @@ def _global_page_number(metadata: Mapping[str, Any], fallback: int) -> int:
         return fallback
 
 
-def _page_number_from_dir(page_dir: Path) -> int:
+def page_number_from_dir(page_dir: Path) -> int:
+    """Extract the numeric page number from a ``page_NNNN`` directory name."""
     match = re.fullmatch(r"page_(\d+)", page_dir.name)
     if match is None:
         raise ValueError(f"Invalid page directory name: {page_dir.name}")

@@ -93,15 +93,11 @@ class HyperGraphNode:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "HyperGraphNode":
-        """JSON dict에서 HyperGraphNode를 생성합니다.
-
-        Legacy node-level page/source fields are intentionally ignored. Source
-        provenance belongs to hyperedges.
-        """
+        """JSON dict에서 HyperGraphNode를 생성합니다."""
         return cls(
             id=data["id"],
             name=data["name"],
-            entity_type=data.get("entity_type", data.get("type", "")),
+            entity_type=data.get("entity_type", ""),
             aliases=list(data.get("aliases", [])),
             description=data.get("description", ""),
             score=float(data.get("score", 0.0)),
@@ -164,11 +160,7 @@ class HyperEdge:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "HyperEdge":
-        """JSON dict에서 HyperEdge를 생성합니다.
-
-        Legacy ``source_pages`` and string ``source`` values are accepted on
-        read, but new output stores structured source locations in ``source``.
-        """
+        """JSON dict에서 HyperEdge를 생성합니다."""
         return cls(
             id=data["id"],
             type=data["type"],
@@ -202,45 +194,13 @@ class HyperEdge:
 
 
 def _source_locations_from_data(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Extract source location dicts from serialised HyperEdge data."""
     raw_source = data.get("source", [])
     if isinstance(raw_source, Mapping):
-        raw_source = [raw_source]
-    if isinstance(raw_source, list) and all(
-        isinstance(item, Mapping) for item in raw_source
-    ):
-        return [dict(item) for item in raw_source]
-
-    legacy_source_pages = data.get("source_pages", [])
-    if isinstance(legacy_source_pages, Mapping):
-        legacy_source_pages = [legacy_source_pages]
-    if isinstance(legacy_source_pages, list) and legacy_source_pages:
-        return [
-            dict(item)
-            for item in legacy_source_pages
-            if isinstance(item, Mapping)
-        ]
-
-    if not isinstance(raw_source, list):
-        raw_source = [raw_source]
-    return [
-        parsed
-        for parsed in (_parse_source_key(str(item)) for item in raw_source)
-        if parsed is not None
-    ]
-
-
-def _parse_source_key(value: str) -> Dict[str, Any] | None:
-    text = value.strip()
-    if not text:
-        return None
-    if ":p" not in text:
-        return {"pdf": text, "page": 0}
-    pdf, raw_page = text.rsplit(":p", 1)
-    try:
-        page = int(raw_page)
-    except ValueError:
-        page = 0
-    return {"pdf": pdf, "page": page}
+        return [dict(raw_source)]
+    if isinstance(raw_source, list):
+        return [dict(item) for item in raw_source if isinstance(item, Mapping)]
+    return []
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -19,6 +19,14 @@ from src.construction.hypergraph.models import (
     HyperGraphNode,
     RelationalHyperGraph,
 )
+from src.construction.hypergraph.source import (
+    global_page_number,
+    iter_page_dirs,
+    manifest_order,
+    page_number_from_dir,
+    read_source_metadata,
+    source_ref,
+)
 
 from .models import EVIDENCE_TYPES, EvidenceBlock, EvidenceBlockCollection
 from .vlm import build_search_text, interpret_visual_evidence
@@ -60,7 +68,6 @@ def build_evidence_blocks_from_parsed_pages(
     *,
     hypergraph_path: str | Path | None = None,
     vlm_model: str,
-    embedding_model: str | None = None,
 ) -> Path:
     """Build visual/structural Evidence Blocks and a linked graph.
 
@@ -70,7 +77,6 @@ def build_evidence_blocks_from_parsed_pages(
         hypergraph_path: Stage 2 `relational_hypergraph.json`. If omitted,
             inferred from the parsed directory's sibling `data/hypergraphs`.
         vlm_model: Vision-capable model for relational projection.
-        embedding_model: Deprecated; accepted for CLI/API compatibility.
 
     Returns:
         Path to `evidence_blocks.json`.
@@ -104,7 +110,6 @@ def build_evidence_blocks_from_parsed_pages(
         raise error
 
     graph = RelationalHyperGraph.load(graph_path)
-    del embedding_model
     collection = EvidenceBlockCollection(document_id=document_id)
     discovered_edges: list[HyperEdge] = []
     next_block_number = 1
@@ -275,7 +280,7 @@ def _process_page(
 
         for edge_payload in vlm_result.get("hyperedges", []) or []:
             node_ids = _resolve_existing_nodes(
-                edge_payload.get("node_ids", []),
+                edge_payload.get("entity_ids", edge_payload.get("node_ids", [])),
                 candidate_nodes,
             )
             if not node_ids:
@@ -466,104 +471,29 @@ def _edge_dict(edge: HyperEdge) -> dict[str, Any]:
 def _iter_resolved_pages(parsed_root: Path) -> list[_ResolvedPage]:
     if not parsed_root.exists():
         raise FileNotFoundError(f"Parsed directory not found: {parsed_root}")
-    page_dirs = _iter_page_dirs(parsed_root)
+    page_dirs = iter_page_dirs(parsed_root)
     if not page_dirs:
         raise ValueError(f"No page_* directories found under: {parsed_root}")
 
-    manifest_order = _manifest_order(parsed_root)
+    order = manifest_order(parsed_root)
     pages: list[_ResolvedPage] = []
     for index, page_dir in enumerate(page_dirs, start=1):
-        metadata = _read_page_source_metadata(page_dir)
-        local_page = _page_number_from_dir(page_dir)
-        ref = _page_ref(metadata, page_dir, local_page)
-        global_page = _global_page_number(
+        metadata = read_source_metadata(page_dir)
+        local_page = page_number_from_dir(page_dir)
+        pdf, page_num = source_ref(metadata, page_dir, local_page)
+        ref = _PageRef(pdf=pdf, page=page_num)
+        gp = global_page_number(
             metadata,
-            manifest_order.get((ref.pdf, ref.page), index),
+            order.get((ref.pdf, ref.page), index),
         )
         pages.append(
             _ResolvedPage(
                 ref=ref,
                 page_dir=page_dir,
-                global_page_number=global_page,
+                global_page_number=gp,
             )
         )
     return sorted(pages, key=lambda page: (page.global_page_number, str(page.page_dir)))
-
-
-def _iter_page_dirs(parsed_root: Path) -> list[Path]:
-    direct = [path for path in parsed_root.glob("page_*") if path.is_dir()]
-    if direct:
-        return sorted(direct, key=lambda path: (_page_number_from_dir(path), str(path)))
-    return [
-        page_dir
-        for source_dir in sorted(parsed_root.iterdir())
-        if source_dir.is_dir()
-        and source_dir.name != "_sources"
-        and not source_dir.name.startswith(".")
-        for page_dir in source_dir.glob("page_*")
-        if page_dir.is_dir()
-    ]
-
-
-def _manifest_order(parsed_root: Path) -> dict[tuple[str, int], int]:
-    manifest_path = parsed_root / "manifest.json"
-    if not manifest_path.exists():
-        return {}
-    try:
-        manifest = _read_json(manifest_path)
-    except Exception:
-        return {}
-    order: dict[tuple[str, int], int] = {}
-    for index, item in enumerate(manifest.get("pages", []) or [], start=1):
-        if not isinstance(item, Mapping):
-            continue
-        ref = _page_ref(item, parsed_root, index)
-        order[(ref.pdf, ref.page)] = int(item.get("global_page_number", index))
-    return order
-
-
-def _read_page_source_metadata(page_dir: Path) -> dict[str, Any]:
-    source_path = page_dir / "source.json"
-    if not source_path.exists():
-        return {}
-    return _read_json(source_path)
-
-
-def _page_ref(
-    metadata: Mapping[str, Any],
-    page_dir: Path,
-    fallback_page: int,
-) -> _PageRef:
-    pdf = str(
-        metadata.get("pdf")
-        or metadata.get("source_pdf_name")
-        or Path(str(metadata.get("source_pdf", ""))).name
-        or page_dir.parent.name
-    ).strip()
-    page_value = (
-        metadata.get("page")
-        or metadata.get("source_page")
-        or metadata.get("source_page_number")
-        or fallback_page
-    )
-    return _PageRef(pdf=pdf, page=int(page_value))
-
-
-def _global_page_number(metadata: Mapping[str, Any], fallback: int) -> int:
-    value = metadata.get("global_page_number")
-    if value is None:
-        return fallback
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _page_number_from_dir(page_dir: Path) -> int:
-    match = re.fullmatch(r"page_(\d+)", page_dir.name)
-    if match is None:
-        raise ValueError(f"Invalid page directory name: {page_dir.name}")
-    return int(match.group(1))
 
 
 def _sorted_crops(crops: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

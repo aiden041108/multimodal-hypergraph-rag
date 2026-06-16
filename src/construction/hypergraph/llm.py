@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from src.tools.llm import call_llm_text, supports_temperature_zero
 
@@ -15,7 +15,6 @@ def extract_hypergraph_fragment(
     page_number: int,
     source_id: str,
     model: str,
-    candidate_nodes: Sequence[Mapping[str, Any]] | None = None,
     language: str = "the same language as the input text",
 ) -> str:
     """Return the raw LLM answer for one page."""
@@ -27,7 +26,6 @@ def extract_hypergraph_fragment(
                 "role": "user",
                 "content": build_extraction_prompt(
                     input_text=text,
-                    candidate_nodes=candidate_nodes,
                     language=language,
                 ),
             },
