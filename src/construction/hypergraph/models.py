@@ -71,7 +71,6 @@ class HyperGraphNode:
             "id": "n_001",
             "name": "Graph Neural Networks",
             "entity_type": "Concept",
-            "aliases": ["GNN", "GNNs"],
             "description": "A class of neural networks that operate on graph-structured data",
             "score": 0.95
         }
@@ -80,14 +79,12 @@ class HyperGraphNode:
         id:          고유 식별자 (예: "n_001")
         name:        대표 이름 (예: "Graph Neural Networks")
         entity_type: entity type
-        aliases:     별칭 리스트 (예: ["GNN", "GNNs"])
         description: 노드 설명
         score:       중요도 점수 (0.0 ~ 1.0, LLM이 판단)
     """
     id: str
     name: str
     entity_type: str = ""
-    aliases: List[str] = field(default_factory=list)
     description: str = ""
     score: float = 0.0
 
@@ -98,7 +95,6 @@ class HyperGraphNode:
             id=data["id"],
             name=data["name"],
             entity_type=data.get("entity_type", ""),
-            aliases=list(data.get("aliases", [])),
             description=data.get("description", ""),
             score=float(data.get("score", 0.0)),
         )
@@ -341,7 +337,6 @@ class RelationalHyperGraph:
                     "text": _entity_embedding_text(node),  # = node.name
                     "name": node.name,
                     "entity_type": node.entity_type,
-                    "aliases": node.aliases,
                     "score": node.score,
                 }
                 for node in self.nodes
@@ -502,16 +497,7 @@ class RelationalHyperGraph:
 
 
 def _entity_embedding_text(node: HyperGraphNode) -> str:
-    """노드의 VDB 임베딩에 사용할 텍스트를 반환합니다.
-
-    name + aliases를 함께 사용하여 약어·대체 표기와의 매칭 recall을 높입니다.
-
-    예:
-        name="Graph Neural Networks", aliases=["GNN", "GNNs"]
-        → "Graph Neural Networks (GNN, GNNs)"
-    """
-    if node.aliases:
-        return f"{node.name} ({', '.join(node.aliases)})"
+    """노드의 VDB 임베딩에 사용할 텍스트를 반환합니다."""
     return node.name
 
 

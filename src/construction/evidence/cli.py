@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
 from src.construction._dotenv import load_dotenv
@@ -24,11 +23,6 @@ def main() -> None:
         help="Directory name under data/parsed_pages, for example: 19810010135_979f998ca78b.",
     )
     parser.add_argument(
-        "--model",
-        default=None,
-        help="OpenAI model for VLM descriptions. If omitted, LLM_MODEL from .env is used.",
-    )
-    parser.add_argument(
         "--hypergraph-path",
         default=None,
         help="Path to relational_hypergraph.json. If omitted, uses data/hypergraphs/<document_dir>/relational_hypergraph.json.",
@@ -36,10 +30,6 @@ def main() -> None:
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
-
-    model = args.model or os.environ.get("LLM_MODEL")
-    if not model:
-        parser.error("Set --model or LLM_MODEL.")
 
     parsed_dir = PARSED_PAGES_ROOT / args.document_dir
     if not parsed_dir.exists():
@@ -49,7 +39,6 @@ def main() -> None:
         parsed_dir=parsed_dir,
         output_dir=EVIDENCE_BLOCKS_ROOT,
         hypergraph_path=args.hypergraph_path,
-        vlm_model=model,
     )
     print(f"Wrote Evidence Blocks: {output_path}")
 

@@ -9,21 +9,26 @@ You perform crop-level Relational Projection for a HyperGraphRAG system.
 You create retrieval/routing metadata for a visual or structural artifact.
 You do not create new entities and you do not produce the final answer-time
 interpretation of the artifact.
+
+The projection is about IMAGE 1, the crop, but it must be contextualized by
+IMAGE 2 and the same-page graph context. Use IMAGE 2 and same-page hyperedges
+to identify what document relation, topic, or question the crop supports. Do
+not use them to invent crop-visible values, labels, topology, or answer facts.
 """
 
 
 PROMPT_TEMPLATE = """\
 -Goal-
-Given a {dla_label} crop, same-page existing entities, and same-page hyperedges, produce two things in one pass:
-1. A compact representational projection: the low-cost hyperedge description that makes this crop retrievable.
-2. Entity extraction by selection: choose only the existing entity IDs that are directly supported by the crop.
+Given a {dla_label} crop, same-page existing entities, and same-page hyperedges,
+produce retrieval/routing metadata for the crop.
 
-This stage must not create new entities. It must only reuse existing same-page entities.
+Return:
+1. A relational projection description: what the crop is, and what page-level
+   concept, document claim, or same-page hyperedge it explains, illustrates,
+   supports, or organizes.
+2. Selected existing entity IDs relevant to that crop-to-document role.
 
--Evidence Priority-
-1. IMAGE 1 is the crop and primary evidence source.
-2. IMAGE 2 is the full page and context only. Use it only to disambiguate where the crop belongs.
-3. Same-page graph context is only for choosing existing entities and understanding nearby hyperedges.
+This stage must not create new entities or final answer-time interpretations.
 
 -Same-Page Context-
 entity list:
@@ -33,20 +38,56 @@ hyperedge list:
 {candidate_edges}
 
 -Steps-
-1. Inspect IMAGE 1. Identify its visible role: picture, table, formula, code fragment, schematic, leaderboard cell, diagram element, value, rank, symbol, label, row, column, or table region.
-2. Select existing entities from the entity list. This is entity extraction by reuse, not entity generation.
-3. Write a representational projection description for the crop. It should be compact retrieval metadata, not final interpretation.
-4. For each projection, list entity_ids using only IDs from the entity list.
-5. Assign score from 0.0 to 1.0 for direct visual support and relation clarity.
+1. Analyze IMAGE 1 alone as completely as possible. Determine what the crop is
+   and what it visibly contains: artifact type, title or visible label, main
+   visual organization, axes/categories/groups, comparison or trend structure,
+   formula/code/table/diagram organization, and the kind of information it can
+   support. Do not transcribe every value or turn this into the final answer.
 
--Rules-
-- Use ONLY entity IDs from entity list.
-- Do NOT invent, rename, normalize, or generate entities.
-- If a visible concept has no matching existing entity ID, describe the crop role but leave entity_ids empty.
-- Do NOT link every same-page entity. Link only entities directly supported by IMAGE 1.
-- Do NOT reconstruct rows, columns, values, labels, topology, or relations that are visible only in IMAGE 2.
-- Do NOT infer final meaning from surrounding text. Query-time VLM reasoning will do that later if needed.
-- If the artifact is decorative, blank, or unrelated to document evidence, set skip to true.
+2. Analyze the document structure using IMAGE 2 and the same-page hyperedges.
+   Place the crop from Step 1 into the page's explanation: why the author
+   included it, what role it plays in the surrounding text, which page-level
+   concept/claim/relation/hyperedge it supports, and what the reader is meant
+   to understand more richly because the information is visual rather than only
+   textual.
+
+3. Perform relational projection. Write one routing description that fuses the
+   crop analysis from Step 1 with the structural role from Step 2: what the
+   crop is, what page-level concept/claim/relation it explains or supports, and
+   why a generator should load it for native visual reasoning. Select only
+   existing entity IDs relevant to that role, and assign a score from 0.0 to
+   1.0 for contextual fit and crop evidence clarity.
+
+-Rules and Cautions-
+- The projection is crop-to-document, not artifact-internal. Do not make a
+  chart/table/diagram's internal semantics the main relation unless the page is
+  explicitly explaining that internal structure.
+- IMAGE 1 is the source for artifact type and visible facts. IMAGE 2 and
+  same-page hyperedges are only context for the page-level role.
+- Do not enumerate all numeric values, table cells, chart slices, rows, columns,
+  or topology. Keep exact visual reasoning for query-time VLM use.
+- Do not infer final answers, invent entities, or mix in external information.
+- Use only entity IDs from the entity list. Link only entities relevant to the
+  crop's contextual evidence role; leave entity_ids empty if none match.
+- If the crop is decorative, blank, too cropped to interpret, unrelated to
+  document evidence, or cannot be connected to a page-level role, set skip=true.
+
+-Examples-
+Good:
+- "This diagram is a system-architecture visual used to explain how the page's
+  retrieval pipeline moves data between indexing, search, and generation
+  components."
+- "This medical chart is a longitudinal measurement visual that supports the
+  page's discussion of how patient symptoms change across treatment stages."
+- "This election map is a geographic comparison visual used to explain the
+  page's discussion of regional voting patterns across districts."
+
+Bad:
+- "Flowchart with arrows from database to model to answer."
+- "This chart proves that the treatment is effective for all patients."
+- "This map shows that Party A will win the election."
+- "This diagram explains the relation between every module by reconstructing
+  all internal data flows."
 
 -Output-
 Respond as JSON:
@@ -54,7 +95,7 @@ Respond as JSON:
   "skip": false,
   "hyperedges": [
     {{
-      "description": "Compact representational projection of what the crop directly shows",
+      "description": "Detailed relational projection of what the crop is and what page-level concept, claim, or hyperedge it explains/supports",
       "entity_ids": ["n_000001"],
       "node_ids": ["n_000001"],
       "score": 0.85
@@ -85,11 +126,9 @@ def _format_candidate_nodes(nodes: Sequence[Mapping[str, Any]]) -> str:
         return "- none"
     lines = []
     for node in nodes:
-        aliases = node.get("aliases") or []
-        alias_text = f"; aliases={aliases}" if aliases else ""
         lines.append(
             f"- {node.get('id', '')}) {node.get('name', '')}"
-            f"{alias_text}; type={node.get('entity_type', '')}; "
+            f"; type={node.get('entity_type', '')}; "
             f"description={node.get('description', '')}"
         )
     return "\n".join(lines)

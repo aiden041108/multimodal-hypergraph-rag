@@ -1,24 +1,24 @@
 """End-to-end pipeline: PDF directory → Parsing → HyperGraph → Evidence Blocks + Linking.
 
-이 모듈은 PDF 디렉토리를 입력받아 3단계 파이프라인을 corpus 단위로 실행합니다.
+이 모듈은 PDF 디렉토리를 입력받아 4단계 파이프라인을 corpus 단위로 실행합니다.
 디렉토리 입력의 모든 PDF를 하나의 corpus로 묶어 graph/EB/linked graph를 하나만 만듭니다.
 
-Pipeline 3 Stages:
-    [1/3] Parsing       — PDF에서 페이지별 텍스트 + DLA layout crop 추출
-    [2/3] HyperGraph    — 텍스트에서 relational hypergraph 구축 (LLM 사용)
-    [3/3] Evidence       — visual/structural crop에서 EB 생성 + graph linking
+Pipeline 4 Stages:
+    [1/4] Parsing       — PDF에서 페이지별 텍스트 + DLA layout crop 추출
+    [2/4] HyperGraph    — 텍스트에서 relational hypergraph 구축 (LLM 사용)
+    [3/4] Evidence       — visual/structural crop에서 EB 생성 + graph linking
+    [4/4] VDB            — linked graph 기준 VDB 생성 (OpenAI embedding)
 
 각 단계의 출력이 이미 존재하면 자동으로 건너뜁니다.
 
 Usage:
     python -m src.run <pdf_directory>                     # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
-    python -m src.run <pdf_directory> --model gpt-4o       # evidence/VLM model override
 """
 
 from __future__ import annotations
 
 import argparse
-import os
+import json
 import sys
 import time
 from dataclasses import dataclass
@@ -54,7 +54,6 @@ def main() -> None:
 
     Args (CLI):
         input_dir: PDF가 들어있는 디렉토리 경로
-        --model:    evidence/VLM 모델명. HyperGraph construction은 gpt-4o 고정
     """
     parser = argparse.ArgumentParser(
         description=(
@@ -65,11 +64,6 @@ def main() -> None:
     parser.add_argument(
         "input_dir",
         help="Directory whose PDFs should be treated as one corpus.",
-    )
-    parser.add_argument(
-        "--model",
-        default=None,
-        help="Evidence/VLM model override. HyperGraph construction always uses gpt-4o.",
     )
     args = parser.parse_args()
 
@@ -93,9 +87,8 @@ def main() -> None:
     pipeline_run = _make_pipeline_run(input_dir, pdf_files)
 
     from src.construction.hypergraph.builder import HYPERGRAPH_LLM_MODEL
-
-    # Evidence/VLM 모델명 결정 우선순위: CLI --model > .env LLM_MODEL > 기본값 "gpt-4o"
-    model = args.model or os.environ.get("LLM_MODEL", "gpt-4o")
+    from src.construction.evidence.builder import EVIDENCE_VLM_MODEL
+    from src.construction.vdb import EMBEDDING_MODEL
 
     # ── 파이프라인 시작 배너 출력 ──
     print("=" * 70)
@@ -104,15 +97,15 @@ def main() -> None:
     print(f"  Input dir:      {input_dir}")
     print(f"  PDFs found:     {len(pdf_files)}")
     print(f"  Corpus ID:      {pipeline_run.corpus_id}")
-    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (fixed)")
-    print(f"  Evidence/VLM:   {model}")
+    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (env/default via LiteLLM)")
+    print(f"  Evidence/VLM:   {EVIDENCE_VLM_MODEL} (env/default via LiteLLM)")
+    print(f"  Embedding:      {EMBEDDING_MODEL} (fixed)")
     print("=" * 70)
 
     all_start = time.time()
 
     result = _process_corpus_pipeline(
         pipeline_run=pipeline_run,
-        model=model,
     )
 
     # ── 최종 요약 출력 ──
@@ -164,14 +157,14 @@ def _make_pipeline_run(input_dir: Path, pdf_files: List[Path]) -> PipelineRun:
 def _process_corpus_pipeline(
     *,
     pipeline_run: PipelineRun,
-    model: str,
 ) -> dict:
-    """하나의 corpus를 3단계 파이프라인에 통과시킵니다."""
+    """하나의 corpus를 4단계 파이프라인에 통과시킵니다."""
     started_at = time.time()
     try:
         _stage_parse_corpus(pipeline_run)
         _stage_build_hypergraph(pipeline_run.corpus_id)
-        _stage_build_evidence(pipeline_run.corpus_id, model)
+        _stage_build_evidence(pipeline_run.corpus_id)
+        _stage_build_vdb(pipeline_run.corpus_id)
     except Exception as error:
         elapsed = time.time() - started_at
         print(f"  ✗ Corpus {pipeline_run.corpus_id} FAILED: {error}")
@@ -198,7 +191,7 @@ def _stage_parse_corpus(pipeline_run: PipelineRun) -> None:
     manifest_path = _parsed_manifest_path(pipeline_run.corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [1/3] Parsing PDFs into corpus pages")
+    print(f"  [1/4] Parsing PDFs into corpus pages")
     print(f"{'─' * 70}")
 
     if _has_complete_parsed_pages(parsed_root) and manifest_path.exists():
@@ -218,7 +211,7 @@ def _stage_build_hypergraph(corpus_id: str) -> None:
     hypergraph_path = _hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [2/3] Relational HyperGraph Construction — one graph for corpus")
+    print(f"  [2/4] Relational HyperGraph Construction — one graph for corpus")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
@@ -234,15 +227,15 @@ def _stage_build_hypergraph(corpus_id: str) -> None:
         raise FileNotFoundError(f"HyperGraph not found: {hypergraph_path}")
 
 
-def _stage_build_evidence(corpus_id: str, model: str) -> None:
-    """"""
+def _stage_build_evidence(corpus_id: str) -> None:
+    """Stage 3: corpus 전체 parsed pages에서 evidence block과 linked graph를 구축합니다."""
     parsed_pages_dir = _parsed_pages_dir(corpus_id)
     hypergraph_path = _hypergraph_path(corpus_id)
     evidence_path = _evidence_path(corpus_id)
     linked_graph_path = _linked_hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [3/3] Evidence Construction + Graph Linking")
+    print(f"  [3/4] Evidence Construction + Graph Linking")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
@@ -255,12 +248,39 @@ def _stage_build_evidence(corpus_id: str, model: str) -> None:
         return
 
     stage_start = time.time()
-    _run_evidence(corpus_id, model)
+    _run_evidence(corpus_id)
     print(f"  → Completed in {time.time() - stage_start:.1f}s")
     if not evidence_path.exists():
         raise FileNotFoundError(f"Evidence Blocks not found: {evidence_path}")
     if not linked_graph_path.exists():
         raise FileNotFoundError(f"Linked Relational HyperGraph not found: {linked_graph_path}")
+
+
+def _stage_build_vdb(corpus_id: str) -> None:
+    """Stage 4: linked graph 기준으로 VDB를 생성합니다."""
+    linked_graph_path = _linked_hypergraph_path(corpus_id)
+    vdb_manifest = _vdb_manifest_path(corpus_id)
+
+    print(f"\n{'─' * 70}")
+    print(f"  [4/4] VDB Construction — embedding nodes and hyperedges")
+    print(f"{'─' * 70}")
+
+    if not linked_graph_path.exists():
+        raise FileNotFoundError(f"Linked graph not found: {linked_graph_path}")
+    if _has_usable_vdb_manifest(
+        graph_path=linked_graph_path,
+        manifest_path=vdb_manifest,
+    ):
+        print(f"  SKIPPED (exists): {vdb_manifest}")
+        return
+    if vdb_manifest.exists():
+        print(f"  REBUILDING (stale or incomplete): {vdb_manifest}")
+
+    stage_start = time.time()
+    _run_vdb(corpus_id)
+    print(f"  → Completed in {time.time() - stage_start:.1f}s")
+    if not vdb_manifest.exists():
+        raise FileNotFoundError(f"VDB manifest not found: {vdb_manifest}")
 
 
 def _stable_corpus_id(input_path: Path, pdf_files: List[Path]) -> str:
@@ -343,7 +363,7 @@ def _run_hypergraph(corpus_id: str) -> None:
     각 페이지의 text.txt를 순차적으로 LLM에 보내 entity/relation을 추출합니다.
     이 단계는 text-derived 1차 그래프 구축만 수행하며, retrieval 기반 후보
     dedup은 사용하지 않습니다. 반복 entity는 로컬 병합 규칙으로 정리합니다.
-    hypergraph builder는 내부 고정 모델(gpt-4o)을 사용합니다.
+    hypergraph builder는 환경변수 기반 LiteLLM 모델을 사용합니다.
 
     Args:
         corpus_id:       corpus 고유 ID
@@ -359,7 +379,7 @@ def _run_hypergraph(corpus_id: str) -> None:
     )
 
 
-def _run_evidence(corpus_id: str, model: str) -> None:
+def _run_evidence(corpus_id: str) -> None:
     """Stage 3: corpus layout crop에서 evidence block과 linked graph를 생성합니다.
 
     visual/structural crop에 대해 VLM relational projection을 적용하고,
@@ -367,7 +387,6 @@ def _run_evidence(corpus_id: str, model: str) -> None:
 
     Args:
         corpus_id: corpus 고유 ID
-        model:     VLM 모델명 (figure 설명 생성용)
     """
     from src.construction.evidence.builder import build_evidence_blocks_from_parsed_pages
 
@@ -379,8 +398,39 @@ def _run_evidence(corpus_id: str, model: str) -> None:
         parsed_dir=str(parsed_pages_dir),
         output_dir=str(output_dir),
         hypergraph_path=hypergraph_path,
-        vlm_model=model,
     )
+
+
+def _run_vdb(corpus_id: str) -> None:
+    """Stage 4: linked graph 기준으로 VDB를 생성합니다.
+
+    linked_relational_hypergraph.json을 입력으로 받아
+    text-derived + evidence-linked 모든 hyperedge와 node를 벡터화합니다.
+    OpenAI text-embedding-3-small 모델을 사용합니다 (고정).
+    """
+    from src.construction.vdb import build_nano_vdb_from_graph
+
+    linked_graph_path = _linked_hypergraph_path(corpus_id)
+    manifest_path = build_nano_vdb_from_graph(graph_path=linked_graph_path)
+    print(f"  → VDB saved: {manifest_path}")
+
+
+def _vdb_manifest_path(corpus_id: str) -> Path:
+    """코퍼스 VDB manifest 경로."""
+    from src.construction.vdb import default_manifest_path
+
+    return default_manifest_path(_linked_hypergraph_path(corpus_id))
+
+
+def _has_usable_vdb_manifest(*, graph_path: Path, manifest_path: Path) -> bool:
+    """Return whether the existing VDB manifest is usable for this graph."""
+    from src.construction.vdb import usable_vdb_manifest
+
+    if not manifest_path.exists():
+        return False
+    with graph_path.open("r", encoding="utf-8") as handle:
+        graph = json.load(handle)
+    return usable_vdb_manifest(manifest_path, graph)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -12,16 +12,28 @@ text only, then performs deterministic local merging.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
-from .llm import extract_hypergraph_fragment
+from .llm import extract_hypergraph_fragment, summarize_entity_descriptions
 from .models import HyperEdge, HyperGraphNode, RelationalHyperGraph
 from .prompts import COMPLETION_DELIMITER, RECORD_DELIMITER, TUPLE_DELIMITER
 from .source import PageText, load_page_texts
 
-HYPERGRAPH_LLM_MODEL = "gpt-4o"
+HYPERGRAPH_LLM_MODEL = (
+    os.environ.get("HYPERGRAPH_LLM_MODEL")
+    or os.environ.get("LITELLM_HYPERGRAPH_MODEL")
+    or os.environ.get("LITELLM_MODEL")
+    or os.environ.get("LLM_MODEL")
+    or os.environ.get("OPENAI_LLM_MODEL")
+    or os.environ.get("OPNEAI_LLM_MODEL")
+    or "gpt-4o"
+)
+DESCRIPTION_SEP = "<SEP>"
+DESCRIPTION_SUMMARY_THRESHOLD = 500
 
 
 def build_hypergraph_from_parsed_pages(
@@ -56,9 +68,13 @@ def build_hypergraph_from_parsed_pages(
         segments = _parse_llm_answer(answer)
         _merge_segments(graph, page, segments)
 
+    _summarize_long_descriptions(graph)
+
     graph.validate()
     graph_path = output_root / "relational_hypergraph.json"
     graph.save(graph_path)
+    _write_json(graph.to_bipartite_dict(), output_root / "bipartite_hypergraph.json")
+    _write_text(graph.to_readable_markdown(), output_root / "readable_hypergraph.md")
     print(
         f"Done: nodes={len(graph.nodes)}, hyperedges={len(graph.hyperedges)}",
         flush=True,
@@ -96,18 +112,6 @@ def _parse_llm_answer(answer: str) -> list[dict[str, Any]]:
                     "entity_type": fields[2],
                     "description": fields[3],
                     "score": _normalize_score(fields[4], scale=100.0),
-                    "aliases": _parse_aliases(fields[5] if len(fields) > 5 else ""),
-                }
-            )
-        elif record_type == "entity-ref" and len(fields) >= 2 and current is not None:
-            current["entities"].append(
-                {
-                    "name": fields[1],
-                    "entity_type": "",
-                    "description": "",
-                    "score": 0.0,
-                    "aliases": _parse_aliases(fields[2] if len(fields) > 2 else ""),
-                    "is_reference": True,
                 }
             )
     return segments
@@ -161,16 +165,12 @@ def _merge_entity(
     if not name:
         return None
 
-    aliases = _clean_aliases(entity.get("aliases", []), name)
-    existing = _find_existing_node(graph, name, aliases)
+    existing = _find_existing_node(graph, name)
     if existing is None:
-        if entity.get("is_reference"):
-            return None
         node = HyperGraphNode(
             id=_next_node_id(graph),
             name=name,
             entity_type=_clean(entity.get("entity_type", "")),
-            aliases=aliases,
             description=_clean(entity.get("description", "")),
             score=float(entity.get("score", 0.0)),
         )
@@ -179,8 +179,6 @@ def _merge_entity(
 
     if not existing.entity_type:
         existing.entity_type = _clean(entity.get("entity_type", ""))
-    if aliases:
-        existing.aliases = _merge_aliases(existing.aliases, aliases, existing.name)
     description = _clean(entity.get("description", ""))
     if description:
         existing.description = _merge_description(existing.description, description)
@@ -191,14 +189,12 @@ def _merge_entity(
 def _find_existing_node(
     graph: RelationalHyperGraph,
     name: str,
-    aliases: list[str],
 ) -> HyperGraphNode | None:
-    keys = _entity_keys(name, aliases)
+    key = _norm_entity(name)
     for node in graph.nodes:
-        if keys & _entity_keys(node.name, node.aliases):
+        if key == _norm_entity(node.name):
             return node
     return None
-
 
 def _merge_hyperedge(
     graph: RelationalHyperGraph,
@@ -247,14 +243,6 @@ def _find_existing_hyperedge(
     return None
 
 
-def _entity_keys(name: str, aliases: Iterable[str]) -> set[str]:
-    return {
-        key
-        for key in [_norm_entity(name), *[_norm_entity(alias) for alias in aliases]]
-        if key
-    }
-
-
 def _next_node_id(graph: RelationalHyperGraph) -> str:
     return f"n_{len(graph.nodes) + 1:06d}"
 
@@ -271,36 +259,10 @@ def _normalize_score(value: Any, *, scale: float) -> float:
     return max(0.0, min(score / scale, 1.0))
 
 
-def _parse_aliases(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [_clean(item) for item in value if _clean(item)]
-    text = _clean(value)
-    if not text:
-        return []
-    return [
-        _clean(item)
-        for item in re.split(r"\s*(?:;|,|\|)\s*", text)
-        if _clean(item)
-    ]
 
 
-def _clean_aliases(values: Iterable[Any], name: str) -> list[str]:
-    aliases: list[str] = []
-    seen = {_norm_entity(name)}
-    for value in values:
-        alias = _clean(value)
-        key = _norm_entity(alias)
-        if alias and key not in seen:
-            aliases.append(alias)
-            seen.add(key)
-    return aliases
-
-
-def _merge_aliases(existing: list[str], incoming: list[str], name: str) -> list[str]:
-    return _clean_aliases([*existing, *incoming], name)
-
-
-def _merge_description(existing: str, incoming: str, *, max_chars: int = 900) -> str:
+def _merge_description(existing: str, incoming: str) -> str:
+    """Join description fragments with <SEP>. Summarization is done later."""
     existing = _clean(existing)
     incoming = _clean(incoming)
     if not existing:
@@ -309,10 +271,41 @@ def _merge_description(existing: str, incoming: str, *, max_chars: int = 900) ->
         return existing
     if _norm(existing) in _norm(incoming):
         return incoming
-    merged = f"{existing} {incoming}"
-    if len(merged) <= max_chars:
-        return merged
-    return merged[: max_chars - 3].rstrip() + "..."
+    return f"{existing}{DESCRIPTION_SEP}{incoming}"
+
+
+def _summarize_long_descriptions(graph: RelationalHyperGraph) -> None:
+    """Summarize entity descriptions that exceed the threshold.
+
+    Follows the HyperGraphRAG approach: descriptions are accumulated with
+    <SEP> during page-level merging, then any entity whose description
+    exceeds DESCRIPTION_SUMMARY_THRESHOLD characters is summarized via LLM.
+    """
+    candidates = [
+        node for node in graph.nodes
+        if len(node.description) > DESCRIPTION_SUMMARY_THRESHOLD
+    ]
+    if not candidates:
+        return
+
+    print(
+        f"Summarizing {len(candidates)} entity descriptions (threshold={DESCRIPTION_SUMMARY_THRESHOLD} chars)",
+        flush=True,
+    )
+    for node in candidates:
+        try:
+            summarized = summarize_entity_descriptions(
+                entity_name=node.name,
+                descriptions=node.description,
+                model=HYPERGRAPH_LLM_MODEL,
+            )
+            if summarized:
+                node.description = _clean(summarized)
+        except Exception as error:
+            print(
+                f"  Warning: failed to summarize '{node.name}': {error}",
+                flush=True,
+            )
 
 
 def _clean(value: Any) -> str:
@@ -328,3 +321,15 @@ def _norm_entity(value: str) -> str:
     text = re.sub(r"^[\"'`]+|[\"'`]+$", "", text)
     text = re.sub(r"\s+", " ", text)
     return text
+
+
+def _write_json(payload: Mapping[str, Any], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def _write_text(text: str, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")

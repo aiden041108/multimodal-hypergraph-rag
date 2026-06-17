@@ -8,6 +8,7 @@ document's linguistic content into the Relational HyperGraph.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,16 @@ from .models import EVIDENCE_TYPES, EvidenceBlock, EvidenceBlockCollection
 from .vlm import build_search_text, interpret_visual_evidence
 
 VLM_INCLUDED_TYPES = EVIDENCE_TYPES
+EVIDENCE_VLM_MODEL = (
+    os.environ.get("EVIDENCE_VLM_MODEL")
+    or os.environ.get("LITELLM_VLM_MODEL")
+    or os.environ.get("VLM_MODEL")
+    or os.environ.get("LITELLM_MODEL")
+    or os.environ.get("LLM_MODEL")
+    or os.environ.get("OPENAI_LLM_MODEL")
+    or os.environ.get("OPNEAI_LLM_MODEL")
+    or "gpt-4o"
+)
 
 
 @dataclass(frozen=True)
@@ -67,7 +78,6 @@ def build_evidence_blocks_from_parsed_pages(
     output_dir: str | Path,
     *,
     hypergraph_path: str | Path | None = None,
-    vlm_model: str,
 ) -> Path:
     """Build visual/structural Evidence Blocks and a linked graph.
 
@@ -76,7 +86,6 @@ def build_evidence_blocks_from_parsed_pages(
         output_dir: Evidence output root (`data/evidence_blocks`).
         hypergraph_path: Stage 2 `relational_hypergraph.json`. If omitted,
             inferred from the parsed directory's sibling `data/hypergraphs`.
-        vlm_model: Vision-capable model for relational projection.
 
     Returns:
         Path to `evidence_blocks.json`.
@@ -85,17 +94,6 @@ def build_evidence_blocks_from_parsed_pages(
     document_id = parsed_root.name
     output_root = Path(output_dir) / document_id
     report = RunReport(output_root, "Evidence Construction + Graph Linking")
-
-    if not vlm_model:
-        error = ValueError("vlm_model is required for evidence construction.")
-        report.error(
-            stage="evidence_setup",
-            item_id=document_id,
-            error=error,
-            handled=False,
-        )
-        report.write_summary()
-        raise error
 
     graph_path = Path(hypergraph_path) if hypergraph_path else _default_hypergraph_path(parsed_root)
     if not graph_path.exists():
@@ -118,7 +116,7 @@ def build_evidence_blocks_from_parsed_pages(
     pages = _iter_resolved_pages(parsed_root)
     print(
         f"Building Evidence Blocks + linked graph: document={document_id}, "
-        f"pages={len(pages)}, vlm_model={vlm_model}",
+        f"pages={len(pages)}, vlm_model={EVIDENCE_VLM_MODEL}",
         flush=True,
     )
 
@@ -130,7 +128,6 @@ def build_evidence_blocks_from_parsed_pages(
                 graph=graph,
                 start_block_number=next_block_number,
                 start_edge_number=next_edge_number,
-                vlm_model=vlm_model,
                 report=report,
             )
         except Exception as error:
@@ -188,7 +185,6 @@ def _process_page(
     graph: RelationalHyperGraph,
     start_block_number: int,
     start_edge_number: int,
-    vlm_model: str,
     report: RunReport,
 ) -> dict[str, Any]:
     page_dir = page.page_dir
@@ -240,7 +236,7 @@ def _process_page(
                 candidate_nodes=candidate_node_dicts,
                 candidate_edges=candidate_edge_dicts,
                 dla_label=dla_label,
-                model=vlm_model,
+                model=EVIDENCE_VLM_MODEL,
                 source_ref=source_ref,
             )
         except Exception as error:
@@ -323,6 +319,16 @@ def _process_page(
             edges.append(edge)
             block.linked_hyperedge_ids.append(edge.id)
             block.linked_node_ids = _unique([*block.linked_node_ids, *node_ids])
+
+        if not block.linked_hyperedge_ids:
+            report.warning(
+                stage="evidence_link",
+                item_id=block_id,
+                message="Skipped Evidence Block with no valid graph links.",
+                page_id=page_id,
+                crop_path=str(crop_path),
+            )
+            continue
 
         blocks.append(block)
         report.success(
@@ -449,7 +455,6 @@ def _node_dict(node: HyperGraphNode) -> dict[str, Any]:
         "id": node.id,
         "name": node.name,
         "entity_type": node.entity_type,
-        "aliases": node.aliases,
         "description": node.description,
         "score": node.score,
     }
