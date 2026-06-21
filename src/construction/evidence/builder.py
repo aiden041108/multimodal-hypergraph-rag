@@ -35,12 +35,13 @@ from .vlm import build_search_text, interpret_visual_evidence
 VLM_INCLUDED_TYPES = EVIDENCE_TYPES
 EVIDENCE_VLM_MODEL = (
     os.environ.get("EVIDENCE_VLM_MODEL")
-    or os.environ.get("LITELLM_VLM_MODEL")
     or os.environ.get("VLM_MODEL")
-    or os.environ.get("LITELLM_MODEL")
-    or os.environ.get("LLM_MODEL")
     or os.environ.get("OPENAI_LLM_MODEL")
     or os.environ.get("OPNEAI_LLM_MODEL")
+    or os.environ.get("LLM_MODEL")
+    # Legacy fallback for quick rollback to older LiteLLM-based env files.
+    or os.environ.get("LITELLM_VLM_MODEL")
+    or os.environ.get("LITELLM_MODEL")
     or "gpt-4o"
 )
 

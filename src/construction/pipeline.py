@@ -97,8 +97,8 @@ def main() -> None:
     print(f"  Input dir:      {input_dir}")
     print(f"  PDFs found:     {len(pdf_files)}")
     print(f"  Corpus ID:      {pipeline_run.corpus_id}")
-    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (env/default via LiteLLM)")
-    print(f"  Evidence/VLM:   {EVIDENCE_VLM_MODEL} (env/default via LiteLLM)")
+    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (env/default via OpenAI)")
+    print(f"  Evidence/VLM:   {EVIDENCE_VLM_MODEL} (env/default via OpenAI)")
     print(f"  Embedding:      {EMBEDDING_MODEL} (fixed)")
     print("=" * 70)
 
@@ -363,7 +363,7 @@ def _run_hypergraph(corpus_id: str) -> None:
     각 페이지의 text.txt를 순차적으로 LLM에 보내 entity/relation을 추출합니다.
     이 단계는 text-derived 1차 그래프 구축만 수행하며, retrieval 기반 후보
     dedup은 사용하지 않습니다. 반복 entity는 로컬 병합 규칙으로 정리합니다.
-    hypergraph builder는 환경변수 기반 LiteLLM 모델을 사용합니다.
+    hypergraph builder는 환경변수 기반 OpenAI 모델을 사용합니다.
 
     Args:
         corpus_id:       corpus 고유 ID

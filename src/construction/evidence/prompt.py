@@ -38,11 +38,16 @@ hyperedge list:
 {candidate_edges}
 
 -Steps-
-1. Analyze IMAGE 1 alone as completely as possible. Determine what the crop is
-   and what it visibly contains: artifact type, title or visible label, main
-   visual organization, axes/categories/groups, comparison or trend structure,
-   formula/code/table/diagram organization, and the kind of information it can
-   support. Do not transcribe every value or turn this into the final answer.
+1. Analyze IMAGE 1 alone to understand the crop's semantic content. Identify
+   what kind of information it encodes and how that information is organized.
+   For a chart or graph, identify what the axes or dimensions represent, what
+   items/variables/categories are being compared or tracked, and what kind of
+   relationship, value pattern, or trend the visual can support. For a diagram,
+   identify what components, structure, flow, or system relationship it shows.
+   For a table, formula, or code block, identify what variables, fields,
+   quantities, operations, or process the artifact organizes. Focus on the
+   information structure carried by the crop itself, not on listing every
+   visible element or producing a final answer.
 
 2. Analyze the document structure using IMAGE 2 and the same-page hyperedges.
    Place the crop from Step 1 into the page's explanation: why the author

@@ -25,11 +25,12 @@ from .source import PageText, load_page_texts
 
 HYPERGRAPH_LLM_MODEL = (
     os.environ.get("HYPERGRAPH_LLM_MODEL")
-    or os.environ.get("LITELLM_HYPERGRAPH_MODEL")
-    or os.environ.get("LITELLM_MODEL")
-    or os.environ.get("LLM_MODEL")
     or os.environ.get("OPENAI_LLM_MODEL")
     or os.environ.get("OPNEAI_LLM_MODEL")
+    or os.environ.get("LLM_MODEL")
+    # Legacy fallback for quick rollback to older LiteLLM-based env files.
+    or os.environ.get("LITELLM_HYPERGRAPH_MODEL")
+    or os.environ.get("LITELLM_MODEL")
     or "gpt-4o"
 )
 DESCRIPTION_SEP = "<SEP>"
