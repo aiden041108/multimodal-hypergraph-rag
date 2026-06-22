@@ -9,8 +9,6 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 import numpy as np
 
-from src.tools.config import local_llm_enabled
-
 MANIFEST_NAME = "manifest.json"
 VECTOR_RECORDS_NAME = "vector_records.json"
 ENTITY_VDB_NAME = "vdb_entities.json"
@@ -354,26 +352,8 @@ def _env(name: str) -> str | None:
 
 
 def _client_settings() -> tuple[str | None, str]:
-    if local_llm_enabled():
-        # TODO(publish): keep only this direct OpenAI branch.
-        return (
-            _env("OPENAI_API_KEY"),
-            _env("OPENAI_BASE_URL") or "https://api.openai.com/v1",
-        )
-
-    litellm_api_key = _env("LITELLM_API_KEY")
-    litellm_base_url = _env("LITELLM_BASE_URL")
-    missing = []
-    if not litellm_api_key:
-        missing.append("LITELLM_API_KEY")
-    if not litellm_base_url:
-        missing.append("LITELLM_BASE_URL")
-    if missing:
-        joined = ", ".join(missing)
-        raise RuntimeError(
-            f"LOCAL_LLM=FALSE requires LiteLLM configuration: {joined}."
-        )
-    return litellm_api_key, litellm_base_url
+    """Embedding calls always use direct OpenAI, independent of LOCAL_LLM."""
+    return _env("OPENAI_API_KEY"), _env("OPENAI_BASE_URL") or "https://api.openai.com/v1"
 
 
 def _entity_embedding_text(node: Mapping[str, Any]) -> str:
