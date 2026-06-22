@@ -1,15 +1,21 @@
-"""Local vector stores for Semantic HyperGraph node and hyperedge IDs."""
+"""Local vector stores for Relational HyperGraph node and hyperedge IDs."""
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
+
+import numpy as np
+
+from src.tools.config import local_llm_enabled
 
 MANIFEST_NAME = "manifest.json"
 VECTOR_RECORDS_NAME = "vector_records.json"
 ENTITY_VDB_NAME = "vdb_entities.json"
 HYPEREDGE_VDB_NAME = "vdb_hyperedges.json"
+EMBEDDING_MODEL = "text-embedding-3-small"
 
 
 class NanoVectorStore:
@@ -21,15 +27,14 @@ class NanoVectorStore:
         self,
         *,
         document_id: str,
-        embedding_model: str,
         artifact_dir: str | Path,
         similarity_threshold: float = -1.0,
     ) -> None:
         self.document_id = document_id
-        self.embedding_model = embedding_model
+        self.embedding_model = EMBEDDING_MODEL
         self.artifact_dir = Path(artifact_dir)
         self.similarity_threshold = similarity_threshold
-        self._model: Any = None
+        self._openai_client: Any = None
         self._entities_client: Any = None
         self._hyperedges_client: Any = None
 
@@ -39,12 +44,10 @@ class NanoVectorStore:
         *,
         document_id: str,
         artifact_dir: str | Path,
-        embedding_model: str,
     ) -> "NanoVectorStore":
         store = cls(
             document_id=document_id,
             artifact_dir=artifact_dir,
-            embedding_model=embedding_model,
         )
         store.artifact_dir.mkdir(parents=True, exist_ok=True)
         store.write_manifest(node_count=0, hyperedge_count=0)
@@ -58,7 +61,6 @@ class NanoVectorStore:
             raise ValueError(f"Unsupported VDB backend: {manifest.get('backend')}")
         return cls(
             document_id=manifest["document_id"],
-            embedding_model=manifest["embedding_model"],
             artifact_dir=Path(manifest_path).parent,
             similarity_threshold=float(manifest.get("similarity_threshold", -1.0)),
         )
@@ -131,8 +133,8 @@ class NanoVectorStore:
                 "entity_vdb": ENTITY_VDB_NAME,
                 "hyperedge_vdb": HYPEREDGE_VDB_NAME,
                 "record_id_mapping": {
-                    "node": "semantic_hypergraph.json nodes[].id",
-                    "hyperedge": "semantic_hypergraph.json hyperedges[].id",
+                    "node": "relational_hypergraph.json nodes[].id",
+                    "hyperedge": "relational_hypergraph.json hyperedges[].id",
                 },
                 "node_text": "node.name",
                 "hyperedge_text": "hyperedge.description",
@@ -220,36 +222,70 @@ class NanoVectorStore:
             self._hyperedges_client.save()
 
     def _embedding_dim(self) -> int:
-        dimension = self._model_instance().get_sentence_embedding_dimension()
-        if dimension is None:
-            sample = self._encode(["dimension probe"])
-            return int(len(sample[0]))
-        return int(dimension)
+        return 1536  # text-embedding-3-small
 
-    def _encode(self, texts: Sequence[str]) -> Any:
-        return self._model_instance().encode(
-            list(texts),
-            normalize_embeddings=True,
-            show_progress_bar=False,
-            batch_size=8,
+    def _encode(self, texts: Sequence[str]) -> List[np.ndarray]:
+        from openai import OpenAI
+
+        if self._openai_client is None:
+            api_key, base_url = _client_settings()
+            kwargs: Dict[str, Any] = {}
+            if api_key:
+                kwargs["api_key"] = api_key
+            kwargs["base_url"] = base_url
+            self._openai_client = OpenAI(**kwargs)
+
+        response = self._openai_client.embeddings.create(
+            model=EMBEDDING_MODEL,
+            input=list(texts),
         )
-
-    def _model_instance(self) -> Any:
-        from sentence_transformers import SentenceTransformer
-
-        if self._model is None:
-            self._model = SentenceTransformer(self.embedding_model, device="cpu")
-        return self._model
+        return [np.asarray(item.embedding, dtype=np.float32) for item in response.data]
 
 
 def default_manifest_path(graph_path: str | Path) -> Path:
     return Path(graph_path).parent / "vdb" / MANIFEST_NAME
 
 
+def usable_vdb_manifest(
+    manifest_path: str | Path,
+    graph: Mapping[str, Any],
+) -> bool:
+    """Return whether a VDB manifest can serve the given graph."""
+    manifest_file = Path(manifest_path)
+    if not manifest_file.exists():
+        return False
+    try:
+        with manifest_file.open("r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except Exception:
+        return False
+
+    expected_nodes = len(graph.get("nodes", []) or [])
+    expected_hyperedges = len(graph.get("hyperedges", []) or [])
+    if manifest.get("backend") != "nano":
+        return False
+    if manifest.get("document_id") != graph.get("document_id"):
+        return False
+    try:
+        if int(manifest.get("node_count", -1)) != expected_nodes:
+            return False
+        if int(manifest.get("hyperedge_count", -1)) != expected_hyperedges:
+            return False
+    except (TypeError, ValueError):
+        return False
+
+    entity_vdb = manifest.get("entity_vdb")
+    hyperedge_vdb = manifest.get("hyperedge_vdb")
+    if not isinstance(entity_vdb, str) or not isinstance(hyperedge_vdb, str):
+        return False
+    return (manifest_file.parent / entity_vdb).exists() and (
+        manifest_file.parent / hyperedge_vdb
+    ).exists()
+
+
 def build_nano_vdb_from_graph(
     *,
     graph_path: str | Path,
-    embedding_model: str,
 ) -> Path:
     graph_file = Path(graph_path)
     with graph_file.open("r", encoding="utf-8") as handle:
@@ -257,7 +293,6 @@ def build_nano_vdb_from_graph(
     store = NanoVectorStore.create_for_document(
         document_id=graph["document_id"],
         artifact_dir=default_manifest_path(graph_file).parent,
-        embedding_model=embedding_model,
     )
     store.reset_document()
     for node in graph.get("nodes", []):
@@ -311,21 +346,36 @@ def _write_json(payload: Mapping[str, Any], path: Path) -> None:
         handle.write("\n")
 
 
+def _env(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return None
+    return value.strip()
+
+
+def _client_settings() -> tuple[str | None, str]:
+    if local_llm_enabled():
+        # TODO(publish): keep only this direct OpenAI branch.
+        return (
+            _env("OPENAI_API_KEY"),
+            _env("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+        )
+
+    litellm_api_key = _env("LITELLM_API_KEY")
+    litellm_base_url = _env("LITELLM_BASE_URL")
+    missing = []
+    if not litellm_api_key:
+        missing.append("LITELLM_API_KEY")
+    if not litellm_base_url:
+        missing.append("LITELLM_BASE_URL")
+    if missing:
+        joined = ", ".join(missing)
+        raise RuntimeError(
+            f"LOCAL_LLM=FALSE requires LiteLLM configuration: {joined}."
+        )
+    return litellm_api_key, litellm_base_url
+
+
 def _entity_embedding_text(node: Mapping[str, Any]) -> str:
-    """노드의 VDB 임베딩에 사용할 텍스트를 생성합니다.
-
-    name만 사용하면 alias(약어, 대체 표기)와의 매칭이 안 되므로,
-    aliases를 함께 포함하여 검색 recall을 높입니다.
-
-    예:
-        name="Graph Neural Networks", aliases=["GNN", "GNNs"]
-        → "Graph Neural Networks (GNN, GNNs)"
-
-        name="message passing", aliases=[]
-        → "message passing"
-    """
-    name = str(node.get("name", ""))
-    aliases = node.get("aliases") or []
-    if aliases:
-        return f"{name} ({', '.join(str(a) for a in aliases)})"
-    return name
+    """노드의 VDB 임베딩에 사용할 텍스트를 반환합니다."""
+    return str(node.get("name", ""))

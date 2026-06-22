@@ -9,6 +9,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from src.tools.config import local_llm_enabled
+
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_SECONDS = 2.0
 CONTENT_PREVIEW_CHARS = 600
@@ -28,7 +30,15 @@ class LLMCallError(Exception):
 
     def __str__(self) -> str:
         item = self.context.get("item_id") or self.context.get("source_id") or "unknown"
-        return f"{self.message} stage={self.stage} item={item}"
+        detail = ""
+        if self.attempts:
+            error_type = self.attempts[-1].get("error_type")
+            if error_type:
+                detail = f" last_error_type={error_type}"
+            error = str(self.attempts[-1].get("error", ""))
+            if error.startswith("LOCAL_LLM=FALSE requires LiteLLM configuration"):
+                detail = f"{detail} last_error={error}"
+        return f"{self.message} stage={self.stage} item={item}{detail}"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -128,21 +138,24 @@ def supports_temperature_zero(model: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# OpenAI completion (direct, no backend dispatch)
+# OpenAI completion
 # ---------------------------------------------------------------------------
 
 
 def _completion_content(request: Dict[str, Any]) -> tuple[Any, float]:
-    """Call OpenAI-compatible chat completions and return (content, elapsed_seconds)."""
+    """Call OpenAI chat completions and return (content, elapsed_seconds)."""
     from openai import OpenAI
 
-    api_key = request.pop("api_key", None) or os.environ.get("OPENAI_API_KEY")
-    base_url = request.pop("base_url", None) or os.environ.get("OPENAI_BASE_URL")
-    model = request.pop("model")
+    api_key, base_url = _client_settings(
+        api_key=request.pop("api_key", None),
+        base_url=request.pop("base_url", None),
+    )
+    model = _openai_model_name(request.pop("model"), base_url=base_url)
 
-    client_kwargs: Dict[str, Any] = {"api_key": api_key}
-    if base_url:
-        client_kwargs["base_url"] = base_url
+    client_kwargs: Dict[str, Any] = {}
+    if api_key:
+        client_kwargs["api_key"] = api_key
+    client_kwargs["base_url"] = base_url
     client = OpenAI(**client_kwargs)
 
     started_at = time.monotonic()
@@ -152,6 +165,59 @@ def _completion_content(request: Dict[str, Any]) -> tuple[Any, float]:
     if content is None or (isinstance(content, str) and not content.strip()):
         raise ValueError("LLM returned empty content.")
     return content, elapsed
+
+
+def _client_settings(
+    *,
+    api_key: Any = None,
+    base_url: Any = None,
+) -> tuple[str | None, str]:
+    """Return OpenAI-compatible client settings for the selected provider."""
+    if local_llm_enabled():
+        # TODO(publish): keep only this direct OpenAI branch.
+        return (
+            str(api_key) if api_key else _env("OPENAI_API_KEY"),
+            str(base_url)
+            if base_url
+            else _env("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+        )
+
+    litellm_api_key = str(api_key) if api_key else _env("LITELLM_API_KEY")
+    litellm_base_url = str(base_url) if base_url else _env("LITELLM_BASE_URL")
+    missing = []
+    if not litellm_api_key:
+        missing.append("LITELLM_API_KEY")
+    if not litellm_base_url:
+        missing.append("LITELLM_BASE_URL")
+    if missing:
+        joined = ", ".join(missing)
+        raise RuntimeError(
+            f"LOCAL_LLM=FALSE requires LiteLLM configuration: {joined}."
+        )
+    return litellm_api_key, litellm_base_url
+
+
+def _env(name: str) -> str | None:
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return None
+    return value.strip()
+
+
+def _openai_model_name(model: Any, *, base_url: str | None = None) -> str:
+    """Normalize direct OpenAI model names while preserving proxy route names."""
+    value = str(model or "").strip()
+    if not value:
+        raise ValueError("OpenAI model is required.")
+    if value.startswith("openai/") and _uses_direct_openai(base_url):
+        return value.split("/", 1)[1]
+    return value
+
+
+def _uses_direct_openai(base_url: str | None) -> bool:
+    if not base_url:
+        return True
+    return "api.openai.com" in base_url
 
 
 # ---------------------------------------------------------------------------

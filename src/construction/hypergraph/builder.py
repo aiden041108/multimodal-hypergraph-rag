@@ -13,26 +13,17 @@ text only, then performs deterministic local merging.
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any, Mapping
+
+from src.tools.config import hypergraph_llm_model
 
 from .llm import extract_hypergraph_fragment, summarize_entity_descriptions
 from .models import HyperEdge, HyperGraphNode, RelationalHyperGraph
 from .prompts import COMPLETION_DELIMITER, RECORD_DELIMITER, TUPLE_DELIMITER
 from .source import PageText, load_page_texts
 
-HYPERGRAPH_LLM_MODEL = (
-    os.environ.get("HYPERGRAPH_LLM_MODEL")
-    or os.environ.get("OPENAI_LLM_MODEL")
-    or os.environ.get("OPNEAI_LLM_MODEL")
-    or os.environ.get("LLM_MODEL")
-    # Legacy fallback for quick rollback to older LiteLLM-based env files.
-    or os.environ.get("LITELLM_HYPERGRAPH_MODEL")
-    or os.environ.get("LITELLM_MODEL")
-    or "gpt-4o"
-)
 DESCRIPTION_SEP = "<SEP>"
 DESCRIPTION_SUMMARY_THRESHOLD = 500
 
@@ -49,9 +40,10 @@ def build_hypergraph_from_parsed_pages(
 
     pages = load_page_texts(parsed_root)
     graph = RelationalHyperGraph(document_id=document_id)
+    model = hypergraph_llm_model()
 
     print(
-        f"Building HyperGraph: document={document_id}, pages={len(pages)}, model={HYPERGRAPH_LLM_MODEL}",
+        f"Building HyperGraph: document={document_id}, pages={len(pages)}, model={model}",
         flush=True,
     )
 
@@ -64,12 +56,12 @@ def build_hypergraph_from_parsed_pages(
             text=page.text,
             page_number=page.page_number,
             source_id=page.source_id,
-            model=HYPERGRAPH_LLM_MODEL,
+            model=model,
         )
         segments = _parse_llm_answer(answer)
         _merge_segments(graph, page, segments)
 
-    _summarize_long_descriptions(graph)
+    _summarize_long_descriptions(graph, model=model)
 
     graph.validate()
     graph_path = output_root / "relational_hypergraph.json"
@@ -275,7 +267,7 @@ def _merge_description(existing: str, incoming: str) -> str:
     return f"{existing}{DESCRIPTION_SEP}{incoming}"
 
 
-def _summarize_long_descriptions(graph: RelationalHyperGraph) -> None:
+def _summarize_long_descriptions(graph: RelationalHyperGraph, *, model: str) -> None:
     """Summarize entity descriptions that exceed the threshold.
 
     Follows the HyperGraphRAG approach: descriptions are accumulated with
@@ -298,7 +290,7 @@ def _summarize_long_descriptions(graph: RelationalHyperGraph) -> None:
             summarized = summarize_entity_descriptions(
                 entity_name=node.name,
                 descriptions=node.description,
-                model=HYPERGRAPH_LLM_MODEL,
+                model=model,
             )
             if summarized:
                 node.description = _clean(summarized)

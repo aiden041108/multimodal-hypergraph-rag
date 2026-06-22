@@ -126,6 +126,93 @@ def build_visual_evidence_prompt(
     )
 
 
+def build_visual_evidence_messages(
+    *,
+    crop_image_url: str,
+    page_image_url: str,
+    candidate_nodes: Sequence[Mapping[str, Any]],
+    candidate_edges: Sequence[Mapping[str, Any]],
+    dla_label: str,
+) -> list[dict[str, Any]]:
+    """Build the complete multimodal chat prompt for crop projection."""
+    prompt = build_visual_evidence_prompt(
+        candidate_nodes=candidate_nodes,
+        candidate_edges=candidate_edges,
+        dla_label=dla_label,
+    )
+    content: list[dict[str, Any]] = [
+        {"type": "text", "text": prompt},
+        {
+            "type": "text",
+            "text": "IMAGE 1: PRIMARY CROP EVIDENCE. Analyze this image first.",
+        },
+        {
+            "type": "image_url",
+            "image_url": {"url": crop_image_url},
+        },
+        {
+            "type": "text",
+            "text": "IMAGE 2: FULL PAGE CONTEXT ONLY. Use only for disambiguation.",
+        },
+        {
+            "type": "image_url",
+            "image_url": {"url": page_image_url},
+        },
+    ]
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": content},
+    ]
+
+
+def visual_evidence_response_format() -> dict[str, Any]:
+    """Return the structured output contract for visual evidence projection."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "visual_relational_projection",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "skip": {"type": "boolean"},
+                    "hyperedges": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "description": {"type": "string"},
+                                "entity_ids": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "node_ids": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "score": {
+                                    "type": "number",
+                                    "minimum": 0.0,
+                                    "maximum": 1.0,
+                                },
+                            },
+                            "required": [
+                                "description",
+                                "entity_ids",
+                                "node_ids",
+                                "score",
+                            ],
+                        },
+                    },
+                },
+                "required": ["skip", "hyperedges"],
+            },
+        },
+    }
+
+
 def _format_candidate_nodes(nodes: Sequence[Mapping[str, Any]]) -> str:
     if not nodes:
         return "- none"

@@ -8,7 +8,6 @@ document's linguistic content into the Relational HyperGraph.
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,22 +27,10 @@ from src.construction.hypergraph.source import (
     read_source_metadata,
     source_ref,
 )
+from src.tools.config import evidence_vlm_model
 
 from .models import EVIDENCE_TYPES, EvidenceBlock, EvidenceBlockCollection
 from .vlm import build_search_text, interpret_visual_evidence
-
-VLM_INCLUDED_TYPES = EVIDENCE_TYPES
-EVIDENCE_VLM_MODEL = (
-    os.environ.get("EVIDENCE_VLM_MODEL")
-    or os.environ.get("VLM_MODEL")
-    or os.environ.get("OPENAI_LLM_MODEL")
-    or os.environ.get("OPNEAI_LLM_MODEL")
-    or os.environ.get("LLM_MODEL")
-    # Legacy fallback for quick rollback to older LiteLLM-based env files.
-    or os.environ.get("LITELLM_VLM_MODEL")
-    or os.environ.get("LITELLM_MODEL")
-    or "gpt-4o"
-)
 
 
 @dataclass(frozen=True)
@@ -113,11 +100,12 @@ def build_evidence_blocks_from_parsed_pages(
     discovered_edges: list[HyperEdge] = []
     next_block_number = 1
     next_edge_number = _initial_hyperedge_number(graph)
+    model = evidence_vlm_model()
 
     pages = _iter_resolved_pages(parsed_root)
     print(
         f"Building Evidence Blocks + linked graph: document={document_id}, "
-        f"pages={len(pages)}, vlm_model={EVIDENCE_VLM_MODEL}",
+        f"pages={len(pages)}, vlm_model={model}",
         flush=True,
     )
 
@@ -130,6 +118,7 @@ def build_evidence_blocks_from_parsed_pages(
                 start_block_number=next_block_number,
                 start_edge_number=next_edge_number,
                 report=report,
+                model=model,
             )
         except Exception as error:
             print(
@@ -187,6 +176,7 @@ def _process_page(
     start_block_number: int,
     start_edge_number: int,
     report: RunReport,
+    model: str,
 ) -> dict[str, Any]:
     page_dir = page.page_dir
     page_number = page.global_page_number
@@ -215,7 +205,7 @@ def _process_page(
         item, item_kind = _resolve_source(dla, source_ref)
         dla_label = (crop.get("label", "") or "").strip().lower() or item_kind
 
-        if dla_label not in VLM_INCLUDED_TYPES:
+        if dla_label not in EVIDENCE_TYPES:
             continue
 
         crop_path = _resolve_crop_path(page_dir, crop.get("path", ""))
@@ -237,7 +227,7 @@ def _process_page(
                 candidate_nodes=candidate_node_dicts,
                 candidate_edges=candidate_edge_dicts,
                 dla_label=dla_label,
-                model=EVIDENCE_VLM_MODEL,
+                model=model,
                 source_ref=source_ref,
             )
         except Exception as error:

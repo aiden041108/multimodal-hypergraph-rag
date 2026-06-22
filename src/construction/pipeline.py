@@ -86,9 +86,11 @@ def main() -> None:
         sys.exit(1)
     pipeline_run = _make_pipeline_run(input_dir, pdf_files)
 
-    from src.construction.hypergraph.builder import HYPERGRAPH_LLM_MODEL
-    from src.construction.evidence.builder import EVIDENCE_VLM_MODEL
     from src.construction.vdb import EMBEDDING_MODEL
+    from src.tools.config import evidence_vlm_model, hypergraph_llm_model, provider_name
+
+    hypergraph_model = hypergraph_llm_model()
+    evidence_model = evidence_vlm_model()
 
     # ── 파이프라인 시작 배너 출력 ──
     print("=" * 70)
@@ -97,8 +99,9 @@ def main() -> None:
     print(f"  Input dir:      {input_dir}")
     print(f"  PDFs found:     {len(pdf_files)}")
     print(f"  Corpus ID:      {pipeline_run.corpus_id}")
-    print(f"  HyperGraph LLM: {HYPERGRAPH_LLM_MODEL} (env/default via OpenAI)")
-    print(f"  Evidence/VLM:   {EVIDENCE_VLM_MODEL} (env/default via OpenAI)")
+    print(f"  LLM Provider:   {provider_name()} (LOCAL_LLM)")
+    print(f"  HyperGraph LLM: {hypergraph_model}")
+    print(f"  Evidence/VLM:   {evidence_model}")
     print(f"  Embedding:      {EMBEDDING_MODEL} (fixed)")
     print("=" * 70)
 

@@ -6,7 +6,10 @@ from typing import Any
 
 from src.tools.llm import call_llm_text, supports_temperature_zero
 
-from .prompts import SYSTEM_PROMPT, build_extraction_prompt
+from .prompts import (
+    build_entity_description_summary_messages,
+    build_extraction_messages,
+)
 
 
 def extract_hypergraph_fragment(
@@ -20,16 +23,10 @@ def extract_hypergraph_fragment(
     """Return the raw LLM answer for one page."""
     request: dict[str, Any] = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": build_extraction_prompt(
-                    input_text=text,
-                    language=language,
-                ),
-            },
-        ],
+        "messages": build_extraction_messages(
+            input_text=text,
+            language=language,
+        ),
     }
     if supports_temperature_zero(model):
         request["temperature"] = 0
@@ -44,20 +41,6 @@ def extract_hypergraph_fragment(
             "model": model,
         },
     )
-
-
-_SUMMARIZE_SYSTEM = "You are a helpful assistant that summarizes entity descriptions."
-
-_SUMMARIZE_PROMPT = """\
-You are given multiple description fragments about the entity "{entity_name}".
-Each fragment was extracted from a different part of the same document.
-Merge them into ONE concise, coherent description that preserves all distinct facts.
-Remove redundancy but keep every unique piece of information.
-Write in {language}. Return only the merged description, nothing else.
-
-Fragments:
-{descriptions}
-"""
 
 
 def summarize_entity_descriptions(
@@ -75,17 +58,11 @@ def summarize_entity_descriptions(
     """
     request: dict[str, Any] = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": _SUMMARIZE_SYSTEM},
-            {
-                "role": "user",
-                "content": _SUMMARIZE_PROMPT.format(
-                    entity_name=entity_name,
-                    descriptions=descriptions,
-                    language=language,
-                ),
-            },
-        ],
+        "messages": build_entity_description_summary_messages(
+            entity_name=entity_name,
+            descriptions=descriptions,
+            language=language,
+        ),
     }
     if supports_temperature_zero(model):
         request["temperature"] = 0
@@ -98,4 +75,3 @@ def summarize_entity_descriptions(
             "model": model,
         },
     )
-

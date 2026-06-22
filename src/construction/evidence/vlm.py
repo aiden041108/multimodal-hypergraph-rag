@@ -9,7 +9,7 @@ from typing import Any, Mapping, Sequence
 
 from src.tools.llm import call_llm_json, supports_temperature_zero
 
-from .prompt import SYSTEM_PROMPT, build_visual_evidence_prompt
+from .prompt import build_visual_evidence_messages, visual_evidence_response_format
 
 
 def interpret_visual_evidence(
@@ -23,32 +23,16 @@ def interpret_visual_evidence(
     source_ref: str = "",
 ) -> dict[str, Any]:
     """Return structured relational metadata for one visual/structural crop."""
-    prompt = build_visual_evidence_prompt(
-        candidate_nodes=candidate_nodes,
-        candidate_edges=candidate_edges,
-        dla_label=dla_label,
-    )
-    content = [
-        {"type": "text", "text": prompt},
-        {"type": "text", "text": "IMAGE 1: PRIMARY CROP EVIDENCE. Analyze this image first."},
-        {
-            "type": "image_url",
-            "image_url": {"url": _image_data_url(Path(crop_path))},
-        },
-        {"type": "text", "text": "IMAGE 2: FULL PAGE CONTEXT ONLY. Use only for disambiguation."},
-        {
-            "type": "image_url",
-            "image_url": {"url": _image_data_url(Path(page_image_path))},
-        },
-    ]
-
     request: dict[str, Any] = {
         "model": model,
-        "response_format": _vlm_response_format(),
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": content},
-        ],
+        "response_format": visual_evidence_response_format(),
+        "messages": build_visual_evidence_messages(
+            crop_image_url=_image_data_url(Path(crop_path)),
+            page_image_url=_image_data_url(Path(page_image_path)),
+            candidate_nodes=candidate_nodes,
+            candidate_edges=candidate_edges,
+            dla_label=dla_label,
+        ),
     }
     if supports_temperature_zero(model):
         request["temperature"] = 0
@@ -77,48 +61,6 @@ def build_search_text(vlm_result: Mapping[str, Any]) -> str:
             if description:
                 descriptions.append(description)
     return " ".join(descriptions)
-
-
-def _vlm_response_format() -> dict[str, Any]:
-    return {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "visual_relational_projection",
-            "strict": True,
-            "schema": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "skip": {"type": "boolean"},
-                    "hyperedges": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {
-                                "description": {"type": "string"},
-                                "entity_ids": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                },
-                                "node_ids": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                },
-                                "score": {
-                                    "type": "number",
-                                    "minimum": 0.0,
-                                    "maximum": 1.0,
-                                },
-                            },
-                            "required": ["description", "entity_ids", "node_ids", "score"],
-                        },
-                    },
-                },
-                "required": ["skip", "hyperedges"],
-            },
-        },
-    }
 
 
 def _normalize_result(result: Mapping[str, Any]) -> dict[str, Any]:

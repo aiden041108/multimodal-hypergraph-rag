@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Any, Sequence
 
 TUPLE_DELIMITER = "<|>"
 RECORD_DELIMITER = "##"
@@ -109,3 +109,61 @@ def build_extraction_prompt(
         examples=examples,
         input_text=input_text,
     )
+
+
+def build_extraction_messages(
+    *,
+    input_text: str,
+    language: str = DEFAULT_LANGUAGE,
+    entity_types: Sequence[str] = DEFAULT_ENTITY_TYPES,
+    examples: str = EXAMPLES,
+) -> list[dict[str, Any]]:
+    """Build the complete chat prompt for text hypergraph extraction."""
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": build_extraction_prompt(
+                input_text=input_text,
+                language=language,
+                entity_types=entity_types,
+                examples=examples,
+            ),
+        },
+    ]
+
+
+ENTITY_DESCRIPTION_SUMMARY_SYSTEM_PROMPT = (
+    "You are a helpful assistant that summarizes entity descriptions."
+)
+
+ENTITY_DESCRIPTION_SUMMARY_PROMPT_TEMPLATE = """\
+You are given multiple description fragments about the entity "{entity_name}".
+Each fragment was extracted from a different part of the same document.
+Merge them into ONE concise, coherent description that preserves all distinct facts.
+Remove redundancy but keep every unique piece of information.
+Write in {language}. Return only the merged description, nothing else.
+
+Fragments:
+{descriptions}
+"""
+
+
+def build_entity_description_summary_messages(
+    *,
+    entity_name: str,
+    descriptions: str,
+    language: str = "the same language as the fragments",
+) -> list[dict[str, Any]]:
+    """Build the complete chat prompt for entity description summarization."""
+    return [
+        {"role": "system", "content": ENTITY_DESCRIPTION_SUMMARY_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": ENTITY_DESCRIPTION_SUMMARY_PROMPT_TEMPLATE.format(
+                entity_name=entity_name,
+                descriptions=descriptions,
+                language=language,
+            ),
+        },
+    ]
