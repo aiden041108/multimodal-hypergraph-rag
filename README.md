@@ -3,6 +3,27 @@
 Research prototype for Relational HyperGraph based multimodal RAG over
 technical PDFs.
 
+## Environment Setup
+
+Use Python 3.10+.
+
+With `venv`:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+With conda:
+
+```bash
+conda create -n mhgrag python=3.11
+conda activate mhgrag
+python -m pip install -r requirements.txt
+```
+
 ## Runtime Configuration
 
 Select the provider explicitly:
@@ -56,9 +77,10 @@ not pass an explicit model.
 
 ## Commands
 
-Use the `mhgrag` conda environment:
+After activating the environment:
 
 ```bash
-conda run -n mhgrag python -m src.construction.parsing.cli gnn
-conda run -n mhgrag python -m src.run gnn
+python -m src.construction.parsing.cli gnn
+python -m src.run gnn
+python ui/app.py --host 127.0.0.1 --port 7860
 ```

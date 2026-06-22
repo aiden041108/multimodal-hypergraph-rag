@@ -53,11 +53,8 @@ checkpoints/
 *.bin
 
 # Data (raw and generated)
-data/raw/
-data/intermediate/
-data/processed/
-data/raw_pdfs/*
-!data/raw_pdfs/.gitkeep
+data/raw/*
+!data/raw/.gitkeep
 data/parsed_pages/*
 !data/parsed_pages/.gitkeep
 data/evidence_blocks/*

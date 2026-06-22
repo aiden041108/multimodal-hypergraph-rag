@@ -1,0 +1,5 @@
+docling
+nano-vectordb
+numpy
+openai
+PyMuPDF
