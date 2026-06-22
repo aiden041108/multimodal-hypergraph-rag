@@ -1,4 +1,13 @@
-"""HyperGraphRAG-style retrieval over a vector DB plus JSON HyperGraph."""
+"""HyperGraphRAG-style retrieval over a vector DB plus JSON HyperGraph.
+
+Active retrieval policy:
+  query entity/keyword extraction (LLM)
+  → entity vector search (kV = 60)
+  → hyperedge vector search (kH = 60)
+  → expand hyperedges from retrieved entities (τV = 50)
+  → expand entities from retrieved hyperedges (τV = 50)
+  → fuse retrieved n-ary relational facts
+"""
 
 from __future__ import annotations
 
@@ -7,110 +16,36 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence
 
+from src.construction.hypergraph.prompts import (
+    COMPLETION_DELIMITER,
+    RECORD_DELIMITER,
+    TUPLE_DELIMITER,
+    build_extraction_prompt,
+)
 from src.tools.graph_store import HyperGraph
 from src.tools.embedding import (
     MANIFEST_NAME,
     NanoVectorStore,
     default_manifest_path,
+    usable_vdb_manifest,
 )
+from src.tools.llm import call_llm_text, supports_temperature_zero
 
-DEFAULT_TOP_NODES_PER_ENTITY = 8
-DEFAULT_FULL_QUERY_NODE_TOP_K = 5
-DEFAULT_NODE_SCORE_THRESHOLD = 0.3
-DEFAULT_TOP_HYPEREDGES = 8
-DEFAULT_MAX_EXPANDED_HYPEREDGES = 40
-DEFAULT_MAX_EXPANDED_NODES = 80
-SPACY_MODEL = "en_core_web_sm"
-_SPACY_NLP = None
+# ---------------------------------------------------------------------------
+# HyperGraphRAG paper retrieval hyperparameters
+# Entity retrieval: kV = 60 (VDB top-k), τV = 50 (used after expansion)
+# Hyperedge retrieval: kH = 60 (VDB top-k), τH = 5 (direct search results)
+# ---------------------------------------------------------------------------
+DEFAULT_TOP_NODES_PER_ENTITY = 60       # kV: entity VDB search top-k
+DEFAULT_NODE_SCORE_THRESHOLD = 0.0      # No score filtering; rank-based τV instead
+DEFAULT_TOP_HYPEREDGES = 60             # kH: hyperedge VDB search top-k
+DEFAULT_MAX_EXPANDED_HYPEREDGES = 50    # τV: expanded hyperedges from seed entities
+DEFAULT_MAX_EXPANDED_NODES = 50         # τV: expanded nodes from seed hyperedges
 
-STOPWORDS = {
-    # Articles & prepositions
-    "a",
-    "an",
-    "and",
-    "are",
-    "as",
-    "at",
-    "be",
-    "before",
-    "by",
-    "during",
-    "for",
-    "from",
-    "how",
-    "in",
-    "into",
-    "is",
-    "of",
-    "on",
-    "or",
-    "the",
-    "through",
-    "to",
-    "using",
-    "what",
-    "when",
-    "where",
-    "which",
-    "why",
-    "with",
-    "without",
-    # Pronouns — universally non-informative as query entities
-    "i",
-    "me",
-    "my",
-    "mine",
-    "myself",
-    "we",
-    "us",
-    "our",
-    "ours",
-    "ourselves",
-    "you",
-    "your",
-    "yours",
-    "yourself",
-    "yourselves",
-    "he",
-    "him",
-    "his",
-    "himself",
-    "she",
-    "her",
-    "hers",
-    "herself",
-    "it",
-    "its",
-    "itself",
-    "they",
-    "them",
-    "their",
-    "theirs",
-    "themselves",
-    "this",
-    "that",
-    "these",
-    "those",
-    # General-purpose verbs too vague to retrieve on
-    "do",
-    "does",
-    "did",
-    "have",
-    "has",
-    "had",
-    "can",
-    "could",
-    "will",
-    "would",
-    "should",
-    "may",
-    "might",
-    "shall",
-    "was",
-    "were",
-    "been",
-    "being",
-}
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Public API
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def retrieve(
@@ -121,16 +56,23 @@ def retrieve(
     vector_store: Any | None = None,
     vdb_manifest_path: str | Path | None = None,
     top_nodes_per_entity: int = DEFAULT_TOP_NODES_PER_ENTITY,
-    full_query_node_top_k: int = DEFAULT_FULL_QUERY_NODE_TOP_K,
     node_score_threshold: float = DEFAULT_NODE_SCORE_THRESHOLD,
     top_hyperedges: int = DEFAULT_TOP_HYPEREDGES,
     max_expanded_hyperedges: int = DEFAULT_MAX_EXPANDED_HYPEREDGES,
     max_expanded_nodes: int = DEFAULT_MAX_EXPANDED_NODES,
+    query_extraction_model: str | None = None,
 ) -> Dict[str, Any]:
-    """Retrieve graph context by vector-searching IDs, then expanding JSON graph.
+    """Retrieve graph context with the HyperGraphRAG retrieval strategy.
 
     Public output is intentionally compact:
-        {"nodes": [...], "hyperedges": [...]}
+        {"hyperedges": [...]}
+
+    The active policy follows the paper/repo pipeline:
+      query entity extraction
+      -> entity vector search and hyperedge vector search
+      -> expand hyperedges from retrieved entities
+      -> expand entities from retrieved hyperedges
+      -> fuse retrieved n-ary relational facts.
     """
 
     graph_data = None
@@ -148,9 +90,14 @@ def retrieve(
     actual_vdb_manifest_path = Path(vdb_manifest_path) if vdb_manifest_path else None
     if vector_store is None:
         if actual_vdb_manifest_path is None and graph_path is not None:
-            actual_vdb_manifest_path = _default_vdb_manifest_path(
-                graph_path,
-                hypergraph.document_id,
+            actual_vdb_manifest_path = default_manifest_path(graph_path)
+        if actual_vdb_manifest_path is not None and not usable_vdb_manifest(
+            actual_vdb_manifest_path,
+            graph_data,
+        ):
+            raise FileNotFoundError(
+                "Retrieval requires an existing VDB manifest that matches the graph. "
+                f"Checked: {actual_vdb_manifest_path}"
             )
         vector_store = _load_vector_store(
             graph_path=Path(graph_path) if graph_path is not None else None,
@@ -164,91 +111,424 @@ def retrieve(
             f"graph={hypergraph.document_id}, vdb={vector_store.document_id}"
         )
 
-    query_entities = extract_query_entities(query)
-    node_queries = _node_search_queries(
+    query_extraction = _extract_query_terms_hgrag(
         query=query,
-        query_entities=query_entities,
-        full_query_limit=full_query_node_top_k,
-        entity_limit=top_nodes_per_entity,
+        model=query_extraction_model,
     )
-    if node_queries:
-        node_hits, _node_diag = vector_store.search_nodes(
-            [item["text"] for item in node_queries],
-            limit=max(item["limit"] for item in node_queries),
-        )
-    else:
-        node_hits, _node_diag = {}, {"backend": "nano", "query_count": 0}
-    hyperedge_hits, _hyperedge_diag = vector_store.search_hyperedges(
-        query,
-        limit=top_hyperedges,
-    )
-
-    seed_nodes = _seed_nodes(
-        node_queries=node_queries,
+    ranked_hyperedges, ranked_nodes = _retrieve_hypergraphrag(
+        query=query,
+        query_extraction=query_extraction,
         hypergraph=hypergraph,
-        node_hits=node_hits,
+        vector_store=vector_store,
+        top_nodes_per_entity=top_nodes_per_entity,
         node_score_threshold=node_score_threshold,
+        top_hyperedges=top_hyperedges,
+        max_expanded_hyperedges=max_expanded_hyperedges,
+        max_expanded_nodes=max_expanded_nodes,
     )
-    direct_hyperedges = _direct_hyperedges(
-        query=query,
-        hypergraph=hypergraph,
-        hyperedge_hits=hyperedge_hits,
-    )
-    expanded_hyperedges = _expand_hyperedges_from_nodes(
-        seed_nodes=seed_nodes,
-        hypergraph=hypergraph,
-    )[:max_expanded_hyperedges]
-    expanded_nodes = _expand_nodes_from_hyperedges(
-        direct_hyperedges=direct_hyperedges,
-        hypergraph=hypergraph,
-    )[:max_expanded_nodes]
-    fused_hyperedges = _fuse_hyperedges(direct_hyperedges, expanded_hyperedges)
-    fused_nodes = _fuse_nodes(seed_nodes, expanded_nodes)
     return {
-        "nodes": fused_nodes,
-        "hyperedges": fused_hyperedges,
+        "hyperedges": ranked_hyperedges,
+        "nodes": ranked_nodes,
+        "query_extraction": query_extraction,
+        "retrieval_policy": "hypergraphrag_entity_vector_expand",
     }
 
 
-def extract_query_entities(query: str) -> List[Dict[str, Any]]:
-    """Extract query entities with SpaCy noun phrases, without an LLM."""
+# ═══════════════════════════════════════════════════════════════════════════
+# Query entity/keyword extraction (LLM)
+# ═══════════════════════════════════════════════════════════════════════════
 
-    text = _clean(query)
-    if not text:
-        return []
 
-    candidates: Dict[str, Dict[str, Any]] = {}
-    doc = _spacy_nlp()(text)
-    for chunk in doc.noun_chunks:
-        entity = _clean(chunk.text)
-        if _valid_query_entity(entity):
-            _add_query_entity(
-                candidates,
-                entity,
-                "noun_phrase",
-                _query_entity_score(entity, 3.0),
-            )
+def _extract_query_terms_hgrag(
+    *,
+    query: str,
+    model: str | None,
+) -> Dict[str, Any]:
+    """Extract low-level and high-level keywords from the query via LLM."""
+    if model is None:
+        return _extract_query_terms_fallback(query)
+    try:
+        answer = _extract_query_terms_with_llm(query=query, model=model)
+        parsed = _parse_query_extraction_records(answer)
+        if parsed.get("low_level_keywords") or parsed.get("high_level_keywords"):
+            return parsed
+        return _extract_query_terms_fallback(query)
+    except Exception:
+        return _extract_query_terms_fallback(query)
 
-    ranked = sorted(
-        candidates.values(),
-        key=lambda item: (item["score"], len(item["entity"]), item["entity"]),
-        reverse=True,
+
+def _extract_query_terms_with_llm(*, query: str, model: str) -> str:
+    prompt = build_extraction_prompt(
+        text=query,
+        page_number=0,
+        source_id="query",
+        entity_types=["CONCEPT", "METHOD", "METRIC", "DATASET", "TOOL"],
     )
-    return [
+    temperature_kwargs = {"temperature": 0} if supports_temperature_zero(model) else {}
+    return call_llm_text(
         {
-            "entity": item["entity"],
-            "keyword": item["entity"],
-            "source": item["source"],
-            "score": round(float(item["score"]), 4),
-        }
-        for item in ranked
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            **temperature_kwargs,
+        },
+        stage="query_extraction",
+        context={"query": query, "model": model},
+    )
+
+
+def _parse_query_extraction_records(answer: str) -> Dict[str, Any]:
+    records = _split_query_records(answer)
+    low: list[str] = []
+    high: list[str] = []
+    for record in records:
+        fields = _record_fields(record)
+        if not fields:
+            continue
+        record_type = fields[0].strip().strip("\"'").casefold()
+        if record_type == "low_level_keywords" and len(fields) >= 2:
+            low.extend(
+                keyword.strip().strip("\"'")
+                for keyword in fields[1].split(",")
+                if keyword.strip().strip("\"'")
+            )
+        elif record_type == "high_level_keywords" and len(fields) >= 2:
+            high.extend(
+                keyword.strip().strip("\"'")
+                for keyword in fields[1].split(",")
+                if keyword.strip().strip("\"'")
+            )
+    return {"low_level_keywords": low, "high_level_keywords": high}
+
+
+def _split_query_records(answer: str) -> list[str]:
+    clean_answer = answer.split(COMPLETION_DELIMITER, 1)[0]
+    return [
+        record.strip()
+        for record in clean_answer.split(RECORD_DELIMITER)
+        if record.strip()
     ]
 
 
-def extract_keywords(query: str) -> List[Dict[str, Any]]:
-    """Backward-compatible alias for query entity extraction."""
+def _record_fields(record: str) -> list[str]:
+    fields = [field.strip() for field in record.split(TUPLE_DELIMITER)]
+    return [field for field in fields if field]
 
-    return extract_query_entities(query)
+
+def _extract_query_terms_fallback(query: str) -> Dict[str, Any]:
+    """Regex-based fallback when no LLM is available."""
+    entities = _regex_query_entities(query)
+    return {
+        "low_level_keywords": entities,
+        "high_level_keywords": [query],
+    }
+
+
+def _regex_query_entities(query: str) -> list[str]:
+    cleaned = re.sub(r"[^\w\s-]", " ", query)
+    tokens = [
+        token.strip() for token in cleaned.split() if len(token.strip()) >= 2
+    ]
+    return tokens[:10]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Core HyperGraphRAG retrieval
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _retrieve_hypergraphrag(
+    *,
+    query: str,
+    query_extraction: Mapping[str, Any],
+    hypergraph: HyperGraph,
+    vector_store: Any,
+    top_nodes_per_entity: int,
+    node_score_threshold: float,
+    top_hyperedges: int,
+    max_expanded_hyperedges: int,
+    max_expanded_nodes: int,
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    low_keywords = [
+        str(item).strip()
+        for item in query_extraction.get("low_level_keywords", []) or []
+        if str(item).strip()
+    ]
+    high_keywords = [
+        str(item).strip()
+        for item in query_extraction.get("high_level_keywords", []) or []
+        if str(item).strip()
+    ]
+    if not low_keywords and not high_keywords:
+        low_keywords = [query]
+        high_keywords = [f"<hyperedge>{query}"]
+
+    seed_nodes = _entity_vector_search(
+        keywords=low_keywords or [query],
+        hypergraph=hypergraph,
+        vector_store=vector_store,
+        top_k=top_nodes_per_entity,
+        score_threshold=node_score_threshold,
+    )
+    direct_hyperedges = _hyperedge_vector_search(
+        keywords=high_keywords or [f"<hyperedge>{query}"],
+        hypergraph=hypergraph,
+        vector_store=vector_store,
+        top_k=top_hyperedges,
+    )
+    expanded_hyperedges = _expand_hyperedges_from_entities_hgrag(
+        seed_nodes=seed_nodes,
+        hypergraph=hypergraph,
+        limit=max_expanded_hyperedges,
+    )
+    expanded_nodes = _expand_entities_from_hyperedges_hgrag(
+        hyperedges=direct_hyperedges,
+        hypergraph=hypergraph,
+        limit=max_expanded_nodes,
+    )
+    fused_hyperedges = _fuse_hyperedges(direct_hyperedges, expanded_hyperedges)
+    fused_nodes = _fuse_nodes(seed_nodes, expanded_nodes)
+    for edge in fused_hyperedges:
+        edge["retrieval_details"] = {
+            "policy": "hypergraphrag_entity_vector_expand",
+            "query_low_level_keywords": low_keywords,
+            "query_high_level_keywords": high_keywords,
+        }
+    return fused_hyperedges[: max(top_hyperedges, max_expanded_hyperedges)], fused_nodes[
+        :max_expanded_nodes
+    ]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Vector search
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _entity_vector_search(
+    *,
+    keywords: Sequence[str],
+    hypergraph: HyperGraph,
+    vector_store: Any,
+    top_k: int,
+    score_threshold: float,
+) -> List[Dict[str, Any]]:
+    query_text = ", ".join(_clean(keyword) for keyword in keywords if _clean(keyword))
+    if not query_text:
+        return []
+    hits_by_query, _diag = vector_store.search_nodes([query_text], limit=top_k)
+    seed_nodes: list[dict[str, Any]] = []
+    for rank, hit in enumerate(hits_by_query.get(query_text, []), start=1):
+        score = float(hit.get("score", 0.0))
+        if score < score_threshold:
+            continue
+        node_id = str(hit.get("record_id", ""))
+        node = hypergraph.node(node_id)
+        if node is None:
+            continue
+        seed_nodes.append(
+            _node_payload(
+                {
+                    "node_id": node_id,
+                    "score": score,
+                    "retrieval_sources": {"entity_vector_search"},
+                    "matched_query_entities": [
+                        {
+                            "query_text": query_text,
+                            "source": "query_entity_extraction",
+                            "rank": rank,
+                            "score": round(score, 6),
+                            "matched_record_text": hit.get("text", ""),
+                        }
+                    ],
+                },
+                node,
+            )
+        )
+    return seed_nodes
+
+
+def _hyperedge_vector_search(
+    *,
+    keywords: Sequence[str],
+    hypergraph: HyperGraph,
+    vector_store: Any,
+    top_k: int,
+) -> List[Dict[str, Any]]:
+    query_text = ", ".join(_clean(keyword) for keyword in keywords if _clean(keyword))
+    if not query_text:
+        return []
+    hits_by_query, _diag = vector_store.search_hyperedges(query_text, limit=top_k)
+    direct: list[dict[str, Any]] = []
+    for rank, hit in enumerate(hits_by_query.get(query_text, []), start=1):
+        edge_id = str(hit.get("record_id", ""))
+        edge = hypergraph.hyperedge(edge_id)
+        if edge is None:
+            continue
+        payload = _hyperedge_payload(
+            edge=edge,
+            hypergraph=hypergraph,
+            score=float(hit.get("score", 0.0)),
+            sources=["hyperedge_vector_search"],
+        )
+        payload["vector_rank"] = rank
+        payload["matched_hyperedge_query"] = query_text
+        direct.append(payload)
+    return direct
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Expansion
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _expand_hyperedges_from_entities_hgrag(
+    *,
+    seed_nodes: Sequence[Mapping[str, Any]],
+    hypergraph: HyperGraph,
+    limit: int,
+) -> List[Dict[str, Any]]:
+    acc: Dict[str, Dict[str, Any]] = {}
+    for seed in seed_nodes:
+        node_id = str(seed["node_id"])
+        seed_score = float(seed.get("retrieval_score", 0.0))
+        for edge in hypergraph.hyperedges_for_node(node_id):
+            entry = acc.setdefault(
+                edge["id"],
+                _hyperedge_payload(
+                    edge=edge,
+                    hypergraph=hypergraph,
+                    score=0.0,
+                    sources=["expanded_from_retrieved_entity"],
+                ),
+            )
+            entry["retrieval_score"] += seed_score
+            entry["seed_node_ids"] = _unique([*entry.get("seed_node_ids", []), node_id])
+            entry["retrieval_sources"] = _unique(
+                [*entry.get("retrieval_sources", []), "expanded_from_retrieved_entity"]
+            )
+    ranked = sorted(
+        acc.values(),
+        key=lambda item: (
+            float(item.get("retrieval_score", 0.0)),
+            len(item.get("seed_node_ids", [])),
+            str(item.get("hyperedge_id", "")),
+        ),
+        reverse=True,
+    )
+    return ranked[:limit]
+
+
+def _expand_entities_from_hyperedges_hgrag(
+    *,
+    hyperedges: Sequence[Mapping[str, Any]],
+    hypergraph: HyperGraph,
+    limit: int,
+) -> List[Dict[str, Any]]:
+    acc: Dict[str, Dict[str, Any]] = {}
+    for edge in hyperedges:
+        edge_id = str(edge["hyperedge_id"])
+        edge_score = float(edge.get("retrieval_score", 0.0))
+        for node in hypergraph.nodes_for_hyperedge(edge_id):
+            node_id = str(node["id"])
+            entry = acc.setdefault(
+                node_id,
+                {
+                    "node_id": node_id,
+                    "score": 0.0,
+                    "retrieval_sources": set(),
+                    "matched_query_entities": [],
+                    "supporting_hyperedge_ids": [],
+                },
+            )
+            entry["score"] += edge_score
+            entry["retrieval_sources"].add("expanded_from_retrieved_hyperedge")
+            entry["supporting_hyperedge_ids"].append(edge_id)
+    ranked = [
+        _node_payload(entry, hypergraph.node(entry["node_id"]))
+        for entry in sorted(
+            acc.values(),
+            key=lambda item: (float(item["score"]), str(item["node_id"])),
+            reverse=True,
+        )
+    ]
+    return ranked[:limit]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Fusion
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _fuse_hyperedges(
+    *groups: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    acc: Dict[str, Dict[str, Any]] = {}
+    for group in groups:
+        for edge in group:
+            edge_id = str(edge["hyperedge_id"])
+            existing = acc.get(edge_id)
+            if existing is None:
+                acc[edge_id] = dict(edge)
+                continue
+            existing["retrieval_score"] = max(
+                float(existing.get("retrieval_score", 0.0)),
+                float(edge.get("retrieval_score", 0.0)),
+            )
+            existing["retrieval_sources"] = _unique(
+                [*existing.get("retrieval_sources", []), *edge.get("retrieval_sources", [])]
+            )
+            existing["seed_node_ids"] = _unique(
+                [*existing.get("seed_node_ids", []), *edge.get("seed_node_ids", [])]
+            )
+    ranked = sorted(
+        acc.values(),
+        key=lambda item: (
+            float(item.get("retrieval_score", 0.0)),
+            len(item.get("seed_node_ids", [])),
+            str(item.get("hyperedge_id", "")),
+        ),
+        reverse=True,
+    )
+    return ranked
+
+
+def _fuse_nodes(
+    *groups: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    acc: Dict[str, Dict[str, Any]] = {}
+    for group in groups:
+        for node in group:
+            node_id = str(node["node_id"])
+            existing = acc.get(node_id)
+            if existing is None:
+                acc[node_id] = dict(node)
+                continue
+            existing["retrieval_score"] = max(
+                float(existing.get("retrieval_score", 0.0)),
+                float(node.get("retrieval_score", 0.0)),
+            )
+            existing["retrieval_sources"] = _unique(
+                [*existing.get("retrieval_sources", []), *node.get("retrieval_sources", [])]
+            )
+            existing["matched_query_entities"] = _unique(
+                [
+                    *existing.get("matched_query_entities", []),
+                    *node.get("matched_query_entities", []),
+                ]
+            )[:8]
+    ranked = sorted(
+        acc.values(),
+        key=lambda item: (
+            float(item.get("retrieval_score", 0.0)),
+            str(item.get("node_id", "")),
+        ),
+        reverse=True,
+    )
+    return ranked
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# VDB helpers
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def _load_vector_store(
@@ -263,252 +543,9 @@ def _load_vector_store(
     return NanoVectorStore.from_manifest(vdb_manifest_path)
 
 
-def _node_search_queries(
-    *,
-    query: str,
-    query_entities: Sequence[Mapping[str, Any]],
-    full_query_limit: int,
-    entity_limit: int,
-) -> List[Dict[str, Any]]:
-    output: List[Dict[str, Any]] = []
-    full_query = _clean(query)
-    if full_query:
-        output.append(
-            {
-                "text": full_query,
-                "source": "full_query_node_vector_search",
-                "score": 1.0,
-                "limit": full_query_limit,
-            }
-        )
-    for item in query_entities:
-        entity = _clean(str(item.get("entity") or item.get("keyword") or ""))
-        if not entity:
-            continue
-        output.append(
-            {
-                "text": entity,
-                "source": "noun_phrase_node_vector_search",
-                "score": float(item.get("score", 1.0)),
-                "limit": entity_limit,
-            }
-        )
-    return _unique_node_queries(output)
-
-
-def _unique_node_queries(items: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for item in items:
-        key = str(item["text"]).lower()
-        current = acc.get(key)
-        if current is None:
-            acc[key] = dict(item)
-            continue
-        current["score"] = max(float(current["score"]), float(item["score"]))
-        current["limit"] = max(int(current["limit"]), int(item["limit"]))
-        sources = set(str(current["source"]).split("+"))
-        sources.add(str(item["source"]))
-        current["source"] = "+".join(sorted(sources))
-    return list(acc.values())
-
-
-def _default_vdb_manifest_path(graph_path: Path, document_id: str) -> Path:
-    local_path = default_manifest_path(graph_path)
-    if local_path.exists():
-        return local_path
-    hypergraph_path = Path("data/hypergraphs") / document_id / "vdb" / MANIFEST_NAME
-    if hypergraph_path.exists():
-        return hypergraph_path
-    return local_path
-
-
-def _seed_nodes(
-    *,
-    node_queries: Sequence[Mapping[str, Any]],
-    hypergraph: HyperGraph,
-    node_hits: Mapping[str, Sequence[Mapping[str, Any]]],
-    node_score_threshold: float,
-) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for item in node_queries:
-        query_text = item["text"]
-        for hit in node_hits.get(query_text, [])[: int(item["limit"])]:
-            score = float(hit.get("score", 0.0))
-            if score < node_score_threshold:
-                continue
-            node_id = str(hit["record_id"])
-            node = hypergraph.node(node_id)
-            if node is None:
-                continue
-            entry = acc.setdefault(
-                node_id,
-                {
-                    "node_id": node_id,
-                    "score": 0.0,
-                    "matched_query_entities": [],
-                    "retrieval_sources": set(),
-                },
-            )
-            entry["score"] += score * max(float(item.get("score", 1.0)), 1.0)
-            entry["retrieval_sources"].add(str(item["source"]))
-            entry["matched_query_entities"].append(
-                {
-                    "query_text": query_text,
-                    "source": item["source"],
-                    "score": round(score, 6),
-                    "matched_record_text": hit.get("text", ""),
-                }
-            )
-
-    ranked_nodes = sorted(
-        acc.values(),
-        key=lambda entry: (entry["score"], entry["node_id"]),
-        reverse=True,
-    )
-    return [
-        _node_payload(entry, hypergraph.node(entry["node_id"]))
-        for entry in ranked_nodes
-    ]
-
-
-def _direct_hyperedges(
-    *,
-    query: str,
-    hypergraph: HyperGraph,
-    hyperedge_hits: Mapping[str, Sequence[Mapping[str, Any]]],
-) -> List[Dict[str, Any]]:
-    output = []
-    for hit in hyperedge_hits.get(query, []):
-        edge_id = str(hit["record_id"])
-        edge = hypergraph.hyperedge(edge_id)
-        if edge is None:
-            continue
-        output.append(
-            _hyperedge_payload(
-                edge=edge,
-                hypergraph=hypergraph,
-                score=float(hit.get("score", 0.0)),
-                sources=["direct_hyperedge_vector_search"],
-            )
-        )
-    return output
-
-
-def _expand_hyperedges_from_nodes(
-    *,
-    seed_nodes: Sequence[Mapping[str, Any]],
-    hypergraph: HyperGraph,
-) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for seed in seed_nodes:
-        node_id = seed["node_id"]
-        for edge in hypergraph.hyperedges_for_node(node_id):
-            entry = acc.setdefault(
-                edge["id"],
-                _hyperedge_payload(
-                    edge=edge,
-                    hypergraph=hypergraph,
-                    score=0.0,
-                    sources=["expanded_from_seed_node"],
-                ),
-            )
-            entry["retrieval_score"] += float(seed["retrieval_score"]) * 0.5
-            entry.setdefault("seed_node_ids", []).append(node_id)
-    return sorted(
-        acc.values(),
-        key=lambda item: (item["retrieval_score"], item["hyperedge_id"]),
-        reverse=True,
-    )
-
-
-def _expand_nodes_from_hyperedges(
-    *,
-    direct_hyperedges: Sequence[Mapping[str, Any]],
-    hypergraph: HyperGraph,
-) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for edge in direct_hyperedges:
-        for node in edge.get("nodes", []):
-            node_id = node["node_id"]
-            source = acc.setdefault(
-                node_id,
-                {
-                    "node_id": node_id,
-                    "score": 0.0,
-                    "matched_keywords": [],
-                    "retrieval_sources": set(),
-                    "supporting_hyperedge_ids": [],
-                },
-            )
-            source["score"] += float(edge["retrieval_score"]) * 0.5
-            source["retrieval_sources"].add("expanded_from_direct_hyperedge")
-            source["supporting_hyperedge_ids"].append(edge["hyperedge_id"])
-    return [
-        _node_payload(entry, hypergraph.node(entry["node_id"]))
-        for entry in sorted(
-            acc.values(),
-            key=lambda item: (item["score"], item["node_id"]),
-            reverse=True,
-        )
-        if hypergraph.node(entry["node_id"]) is not None
-    ]
-
-
-def _fuse_hyperedges(
-    direct_hyperedges: Sequence[Mapping[str, Any]],
-    expanded_hyperedges: Sequence[Mapping[str, Any]],
-) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for source_items in [direct_hyperedges, expanded_hyperedges]:
-        for item in source_items:
-            edge_id = item["hyperedge_id"]
-            entry = acc.setdefault(edge_id, dict(item))
-            if entry is not item:
-                entry["retrieval_score"] = max(
-                    float(entry["retrieval_score"]), float(item["retrieval_score"])
-                )
-                entry["retrieval_sources"] = sorted(
-                    set(entry.get("retrieval_sources", []))
-                    | set(item.get("retrieval_sources", []))
-                )
-                entry["seed_node_ids"] = _unique(
-                    [*entry.get("seed_node_ids", []), *item.get("seed_node_ids", [])]
-                )
-    return sorted(
-        acc.values(),
-        key=lambda item: (item["retrieval_score"], item["hyperedge_id"]),
-        reverse=True,
-    )
-
-
-def _fuse_nodes(
-    seed_nodes: Sequence[Mapping[str, Any]],
-    expanded_nodes: Sequence[Mapping[str, Any]],
-) -> List[Dict[str, Any]]:
-    acc: Dict[str, Dict[str, Any]] = {}
-    for source_items in [seed_nodes, expanded_nodes]:
-        for item in source_items:
-            node_id = item["node_id"]
-            entry = acc.setdefault(node_id, dict(item))
-            if entry is not item:
-                entry["retrieval_score"] = max(
-                    float(entry["retrieval_score"]), float(item["retrieval_score"])
-                )
-                entry["retrieval_sources"] = sorted(
-                    set(entry.get("retrieval_sources", []))
-                    | set(item.get("retrieval_sources", []))
-                )
-                entry["supporting_hyperedge_ids"] = _unique(
-                    [
-                        *entry.get("supporting_hyperedge_ids", []),
-                        *item.get("supporting_hyperedge_ids", []),
-                    ]
-                )
-    return sorted(
-        acc.values(),
-        key=lambda item: (item["retrieval_score"], item["node_id"]),
-        reverse=True,
-    )
+# ═══════════════════════════════════════════════════════════════════════════
+# Payload builders
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def _node_payload(entry: Mapping[str, Any], node: Mapping[str, Any] | None) -> Dict[str, Any]:
@@ -518,10 +555,7 @@ def _node_payload(entry: Mapping[str, Any], node: Mapping[str, Any] | None) -> D
     return {
         "node_id": entry["node_id"],
         "name": node.get("name", ""),
-        "aliases": node.get("aliases", []),
         "description": node.get("description", ""),
-        "pages": node.get("pages", []),
-        "source_pages": node.get("source_pages", []),
         "retrieval_score": round(float(entry["score"]), 6),
         "retrieval_sources": sorted(entry.get("retrieval_sources", [])),
         "matched_query_entities": matched_query_entities,
@@ -543,7 +577,7 @@ def _hyperedge_payload(
         "type": edge.get("type", ""),
         "description": edge.get("description", ""),
         "pages": edge.get("pages", []),
-        "source_pages": edge.get("source_pages", []),
+        "source": edge.get("source", []),
         "retrieval_score": round(float(score), 6),
         "retrieval_sources": list(sources),
         "nodes": [
@@ -560,7 +594,7 @@ def _brief_node(node: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "node_id": node["id"],
         "name": node.get("name", ""),
-        "aliases": node.get("aliases", []),
+        "entity_type": node.get("entity_type", node.get("type", "")),
         "description": node.get("description", ""),
     }
 
@@ -568,12 +602,15 @@ def _brief_node(node: Mapping[str, Any]) -> Dict[str, Any]:
 def _edge_evidence_ids(edge: Mapping[str, Any]) -> List[str]:
     ids: List[str] = []
     for key in [
+        "evidence_id",
         "evidence_block_ids",
         "linked_evidence_block_ids",
         "supporting_evidence_block_ids",
         "visual_evidence_block_ids",
     ]:
         value = edge.get(key)
+        if isinstance(value, str) and value.startswith("eb_"):
+            ids.append(value)
         if isinstance(value, list):
             ids.extend(str(item) for item in value if str(item).startswith("eb_"))
     for claim in edge.get("evidence_claims", []) or []:
@@ -586,49 +623,13 @@ def _edge_evidence_ids(edge: Mapping[str, Any]) -> List[str]:
     return _unique(ids)
 
 
-def _spacy_nlp() -> Any:
-    global _SPACY_NLP
-    if _SPACY_NLP is None:
-        import spacy
-
-        _SPACY_NLP = spacy.load(SPACY_MODEL)
-    return _SPACY_NLP
-
-
-def _add_query_entity(
-    candidates: Dict[str, Dict[str, Any]],
-    entity: str,
-    source: str,
-    score: float,
-) -> None:
-    cleaned = _clean(entity.strip(" ,;:()[]{}"))
-    if not cleaned:
-        return
-    key = cleaned.lower()
-    current = candidates.get(key)
-    if current is None or score > current["score"]:
-        candidates[key] = {"entity": cleaned, "source": source, "score": score}
-
-
-def _valid_query_entity(entity: str) -> bool:
-    tokens = [token for token in entity.split() if token]
-    if not tokens:
-        return False
-    lowered = [token.lower() for token in tokens]
-    if all(token in STOPWORDS for token in lowered):
-        return False
-    if len(tokens) == 1 and len(tokens[0]) < 2:
-        return False
-    return True
-
-
-def _query_entity_score(entity: str, base: float) -> float:
-    token_count = len([token for token in entity.split() if token])
-    return base + min(float(token_count), 4.0) * 0.25
+# ═══════════════════════════════════════════════════════════════════════════
+# Utilities
+# ═══════════════════════════════════════════════════════════════════════════
 
 
 def _empty_result() -> Dict[str, Any]:
-    return {"nodes": [], "hyperedges": []}
+    return {"hyperedges": []}
 
 
 def _clean(value: str) -> str:
@@ -639,11 +640,18 @@ def _unique(values: Sequence[Any]) -> List[Any]:
     seen = set()
     output = []
     for value in values:
-        if value in seen:
+        key = _dedupe_key(value)
+        if key in seen:
             continue
-        seen.add(value)
+        seen.add(key)
         output.append(value)
     return output
+
+
+def _dedupe_key(value: Any) -> str:
+    if isinstance(value, (Mapping, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return str(value)
 
 
 def _read_json(path: str | Path) -> Dict[str, Any]:

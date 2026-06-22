@@ -16,6 +16,7 @@ conda-meta/
 # Environment variables & secrets
 .env
 .env.*
+!.env.example
 *.key
 *.pem
 secrets/
@@ -63,6 +64,9 @@ data/evidence_blocks/*
 !data/evidence_blocks/.gitkeep
 data/hypergraphs/*
 !data/hypergraphs/.gitkeep
+data/enrichment/*
+data/enrichment/.gitkeep
+data/qa
 
 # Evaluation artifacts
 experiments/runs/
@@ -87,3 +91,8 @@ temp/
 !data/.gitkeep
 !outputs/.gitkeep
 !experiments/.gitkeep
+
+# For Summary of current work
+docs/
+md/
+paper/

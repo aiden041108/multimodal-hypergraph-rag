@@ -423,30 +423,6 @@ def process_manual_pages(
     )
 
 
-def _page_outputs_from_existing_root(output_root: Path) -> List[PageOutput]:
-    """기존 parsed root에서 PageOutput 목록을 복원합니다."""
-    pages = []
-    for page_dir in _page_dirs(output_root):
-        if not _is_complete_page_dir(page_dir):
-            raise FileNotFoundError(f"Incomplete parsed page output: {page_dir}")
-        page_number = _page_number_from_dir(page_dir)
-        crops_dir = page_dir / "crops"
-        page_id = page_dir.name
-        png_path = page_dir / f"{page_id}.png"
-        pages.append(
-            PageOutput(
-                page_number=page_number,
-                page_dir=page_dir,
-                crops_dir=crops_dir,
-                text_path=page_dir / "text.txt",
-                dla_path=crops_dir / "dla.json",
-                png_path=png_path if png_path.exists() else None,
-                crop_paths=sorted(crops_dir.glob("crop_*.png")),
-            )
-        )
-    return pages
-
-
 def _source_dir_name(pdf_path: Path, used_names: set[str]) -> str:
     """PDF 파일명을 읽기 쉬운 source directory 이름으로 변환합니다."""
     base_name = slugify(pdf_path.stem)
@@ -525,14 +501,6 @@ def _has_complete_corpus_page_dirs(root: Path) -> bool:
     if not page_dirs:
         return False
     return all(_is_complete_page_dir(page_dir, require_source=True) for page_dir in page_dirs)
-
-
-def _has_complete_page_dirs(root: Path, *, require_source: bool = False) -> bool:
-    """root 아래 모든 page_NNNN 디렉토리가 필요한 산출물을 갖췄는지 확인합니다."""
-    page_dirs = _page_dirs(root)
-    if not page_dirs:
-        return False
-    return all(_is_complete_page_dir(page_dir, require_source=require_source) for page_dir in page_dirs)
 
 
 def _is_complete_page_dir(page_dir: Path, *, require_source: bool = False) -> bool:
