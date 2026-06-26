@@ -18,12 +18,18 @@ def main() -> None:
     )
     parser.add_argument(
         "document_dir",
-        help="Directory name under data/parsed_pages, for example: 19810010135_979f998ca78b.",
+        help=(
+            "Directory name under data/parsed_pages, for example: "
+            "19810010135_979f998ca78b."
+        ),
     )
     parser.add_argument(
         "--hypergraph-path",
         default=None,
-        help="Path to relational_hypergraph.json. If omitted, uses data/hypergraphs/<document_dir>/relational_hypergraph.json.",
+        help=(
+            "Path to relational_hypergraph.json. If omitted, uses "
+            "data/hypergraphs/<document_dir>/relational_hypergraph.json."
+        ),
     )
     args = parser.parse_args()
 

@@ -69,7 +69,11 @@ def _normalize_result(result: Mapping[str, Any]) -> dict[str, Any]:
         hyperedges = []
     return {
         "skip": bool(result.get("skip", False)),
-        "hyperedges": [_normalize_hyperedge(item) for item in hyperedges if isinstance(item, Mapping)],
+        "hyperedges": [
+            _normalize_hyperedge(item)
+            for item in hyperedges
+            if isinstance(item, Mapping)
+        ],
     }
 
 

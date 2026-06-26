@@ -202,7 +202,7 @@ def _process_page(
 
     for local_index, crop in enumerate(_sorted_crops(payload.get("crop_pngs", []))):
         source_ref = crop.get("source_path", "")
-        item, item_kind = _resolve_source(dla, source_ref)
+        _, item_kind = _resolve_source(dla, source_ref)
         dla_label = (crop.get("label", "") or "").strip().lower() or item_kind
 
         if dla_label not in EVIDENCE_TYPES:
@@ -325,7 +325,7 @@ def _process_page(
         report.success(
             stage="evidence_vlm",
             item_id=block_id,
-            message="VLM relational projection generated.",
+            message="VLM visual evidence representation generated.",
             page_id=page_id,
             crop_path=str(crop_path),
             linked_edges=len(block.linked_hyperedge_ids),
