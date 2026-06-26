@@ -63,9 +63,9 @@ data/hypergraphs/*
 !data/hypergraphs/.gitkeep
 data/enrichment/*
 data/enrichment/.gitkeep
-data/qa
+data/qa/
 
-# Evaluation artifacts
+# Local run artifacts
 experiments/runs/
 experiments/cache/
 citations/
@@ -90,6 +90,6 @@ temp/
 !experiments/.gitkeep
 
 # For Summary of current work
-docs/
 md/
 paper/
+docs

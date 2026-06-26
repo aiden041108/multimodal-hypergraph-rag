@@ -282,7 +282,9 @@ def _summarize_long_descriptions(graph: RelationalHyperGraph, *, model: str) -> 
         return
 
     print(
-        f"Summarizing {len(candidates)} entity descriptions (threshold={DESCRIPTION_SUMMARY_THRESHOLD} chars)",
+        "Summarizing "
+        f"{len(candidates)} entity descriptions "
+        f"(threshold={DESCRIPTION_SUMMARY_THRESHOLD} chars)",
         flush=True,
     )
     for node in candidates:

@@ -81,6 +81,6 @@ After activating the environment:
 
 ```bash
 python -m src.construction.parsing.cli gnn
-python -m src.run gnn
+python -m src.construction gnn
 python ui/app.py --host 127.0.0.1 --port 7860
 ```

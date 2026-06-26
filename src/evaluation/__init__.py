@@ -1,1 +1,1 @@
-"""Deferred local evaluation modules kept for manual review."""
+"""Evaluation entry points."""

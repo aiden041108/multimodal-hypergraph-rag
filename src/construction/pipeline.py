@@ -12,7 +12,7 @@ Pipeline 4 Stages:
 각 단계의 출력이 이미 존재하면 자동으로 건너뜁니다.
 
 Usage:
-    python -m src.run <pdf_directory>                     # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
+    python -m src.construction <pdf_directory>            # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
 """
 
 from __future__ import annotations
@@ -76,7 +76,10 @@ def main() -> None:
         print(f"ERROR: Directory not found: {input_dir}", file=sys.stderr)
         sys.exit(1)
     if not input_dir.is_dir():
-        print(f"ERROR: Expected a directory containing PDFs: {input_dir}", file=sys.stderr)
+        print(
+            f"ERROR: Expected a directory containing PDFs: {input_dir}",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     # 입력 디렉토리 바로 아래의 .pdf 파일을 찾습니다.

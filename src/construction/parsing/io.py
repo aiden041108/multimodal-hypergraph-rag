@@ -99,20 +99,29 @@ def stable_document_id(path: Path) -> str:
 def resolve_input_path(value: str | Path, project_root: Path | None = None) -> Path:
     """CLI 입력 경로를 실제 파일/디렉토리 경로로 해석합니다.
 
-    상대 경로가 바로 존재하지 않으면 project_root 기준과 data/raw,
-    data/raw_pdfs 아래를 차례로 확인합니다. 예를 들어 repo root에서
-    "gnn"을 넘기면 data/raw/gnn이 있으면 그 경로를 반환합니다.
+    "gnn"처럼 경로 구분자가 없는 bare corpus id는 data/raw, data/raw_pdfs
+    아래를 먼저 확인합니다. 명시적 경로("./gnn", "data/raw/gnn")는 해당
+    경로를 먼저 확인합니다.
     """
+    raw_text = str(value).strip()
     raw_path = Path(value).expanduser()
     candidates = [raw_path]
-    if not raw_path.is_absolute() and project_root is not None:
-        candidates.extend(
-            [
-                project_root / raw_path,
-                project_root / "data" / "raw" / raw_path,
-                project_root / "data" / "raw_pdfs" / raw_path,
-            ]
-        )
+    if raw_path.is_absolute() or project_root is None:
+        candidates = [raw_path]
+    elif len(raw_path.parts) == 1 and not raw_text.startswith((".", "~")):
+        candidates = [
+            project_root / "data" / "raw" / raw_path,
+            project_root / "data" / "raw_pdfs" / raw_path,
+            project_root / raw_path,
+            raw_path,
+        ]
+    else:
+        candidates = [
+            raw_path,
+            project_root / raw_path,
+            project_root / "data" / "raw" / raw_path,
+            project_root / "data" / "raw_pdfs" / raw_path,
+        ]
 
     for candidate in candidates:
         if candidate.exists():

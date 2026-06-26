@@ -293,7 +293,8 @@ INDEX_HTML = """<!doctype html>
     }
     .activity-line {
       position: relative;
-      justify-self: start;
+    }
+    .activity-bubble {
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -303,7 +304,7 @@ INDEX_HTML = """<!doctype html>
       max-width: min(760px, 100%);
       outline: none;
     }
-    .activity-line::before {
+    .activity-bubble::before {
       content: "";
       width: 6px;
       height: 6px;
@@ -343,7 +344,7 @@ INDEX_HTML = """<!doctype html>
         visibility 0s linear 820ms;
     }
     .activity-line:hover .activity-popover,
-    .activity-line:focus .activity-popover {
+    .activity-line:focus-within .activity-popover {
       opacity: 1;
       visibility: visible;
       transition:
@@ -595,6 +596,7 @@ INDEX_HTML = """<!doctype html>
     let activityLine = null;
     let activityText = null;
     let activityPopover = null;
+    let activeQuestionText = "";
 
     function setStatus(text) {
       $("status").textContent = text;
@@ -654,20 +656,23 @@ INDEX_HTML = """<!doctype html>
       const container = $("answer");
       container.innerHTML = "";
       resetActivityIndicator();
+      activeQuestionText = question || "";
       const thread = document.createElement("div");
       thread.className = "chat-thread";
       thread.dataset.live = "1";
+      thread.dataset.question = activeQuestionText;
       container.appendChild(thread);
-      appendChatMessage(thread, "user", "You", question || "");
+      ensureQuestionMessage(thread);
       ensureActivityIndicator(thread);
     }
 
     function activeThread() {
       let thread = $("answer").querySelector(".chat-thread");
       if (!thread) {
-        beginChat($("question").value);
+        beginChat(activeQuestionText || $("question").value);
         thread = $("answer").querySelector(".chat-thread");
       }
+      ensureQuestionMessage(thread);
       return thread;
     }
 
@@ -678,19 +683,38 @@ INDEX_HTML = """<!doctype html>
       activityPopover = null;
     }
 
+    function ensureQuestionMessage(thread) {
+      if (!thread) return null;
+      const existing = thread.querySelector('[data-message-role="user"]');
+      if (existing) return existing;
+      const question = thread.dataset.question || activeQuestionText || $("question").value || "";
+      const message = appendChatMessage(thread, "user", "You", question);
+      if (activityLine && thread.contains(activityLine)) {
+        thread.insertBefore(message, activityLine);
+      }
+      return message;
+    }
+
     function ensureActivityIndicator(thread) {
       if (activityLine && thread.contains(activityLine)) return activityLine;
       activityLine = document.createElement("div");
-      activityLine.className = "activity-line";
+      activityLine.className = "chat-message assistant activity-line";
       activityLine.tabIndex = 0;
+      const labelNode = document.createElement("div");
+      labelNode.className = "chat-label";
+      labelNode.textContent = "chatbot";
+      const bubble = document.createElement("div");
+      bubble.className = "chat-bubble activity-bubble";
       activityText = document.createElement("span");
       activityText.className = "activity-text";
       activityText.textContent = "대기 중";
       activityPopover = document.createElement("div");
       activityPopover.className = "activity-popover";
       activityPopover.textContent = "";
-      activityLine.appendChild(activityText);
-      activityLine.appendChild(activityPopover);
+      bubble.appendChild(activityText);
+      bubble.appendChild(activityPopover);
+      activityLine.appendChild(labelNode);
+      activityLine.appendChild(bubble);
       thread.appendChild(activityLine);
       return activityLine;
     }
@@ -703,7 +727,6 @@ INDEX_HTML = """<!doctype html>
       activityLog.push(line);
       if (activityText) activityText.textContent = activityLabel(event);
       if (activityPopover) activityPopover.textContent = activityLog.join("\\n");
-      thread.scrollIntoView({block: "end"});
     }
 
     function activityLabel(event) {
@@ -835,23 +858,18 @@ INDEX_HTML = """<!doctype html>
       renderConversation(result);
       const hyperedges = result.retrieval?.hyperedges || [];
       const nodeCount = uniqueNodeCount(hyperedges);
-      $("summary").textContent = `retrieved HE=${hyperedges.length} prompt HE=${result.prompt_hyperedge_count || 0} nodes=${nodeCount} crops=${(result.shown_crops || []).length}`;
-      $("promptText").textContent = JSON.stringify(result.prompt_structure || {}, null, 2) + "\\n\\n--- Full Prompt ---\\n" + (result.prompt || "");
+      const toolTrace = result.tool_trace || [];
+      $("summary").textContent = `HE=${hyperedges.length} nodes=${nodeCount} crops=${(result.shown_crops || []).length} tools=${toolTrace.length}`;
+      $("promptText").textContent = JSON.stringify(result.run_summary || {}, null, 2);
       $("retrievalText").textContent = JSON.stringify({
-        retrieve_parameters: result.retrieve_parameters,
-        retrieval: result.retrieval,
-        evidence_packets: result.evidence_packets,
-        shown_crops: result.shown_crops,
-        missing_crops: result.missing_crops,
-        used_multimodal: result.used_multimodal,
+        route: result.route,
         flow: result.flow,
-        route: result.route || result.generation_route,
-        tool_calls: result.tool_calls,
-        observations: result.observations,
-        orchestrator_decisions: result.orchestrator_decisions,
-        generation_status: result.generation_status,
-        generation_steps: result.generation_steps,
-        fallback_error: result.fallback_error
+        used_multimodal: result.used_multimodal,
+        answer_source_selection: result.answer_source_selection,
+        retrieval: result.retrieval,
+        tool_trace: toolTrace,
+        shown_crops: result.shown_crops,
+        generation_steps: result.generation_steps
       }, null, 2);
       const grid = $("cropGrid");
       grid.innerHTML = "";
@@ -861,30 +879,26 @@ INDEX_HTML = """<!doctype html>
           grid.appendChild(sourceFigure("Page", crop.source_page_path, `Original page for ${crop.marker} p.${crop.page}`));
         }
       });
-      (result.missing_crops || []).forEach((crop) => {
-        const figure = document.createElement("figure");
-        const caption = document.createElement("figcaption");
-        caption.textContent = `Missing ${crop.marker} ${crop.crop_path}`;
-        figure.appendChild(caption);
-        grid.appendChild(figure);
-      });
     }
 
     function renderConversation(result) {
       const container = $("answer");
       container.innerHTML = "";
       resetActivityIndicator();
+      activeQuestionText = result.question || activeQuestionText || $("question").value || "";
       const thread = document.createElement("div");
       thread.className = "chat-thread";
+      thread.dataset.question = activeQuestionText;
       container.appendChild(thread);
 
-      appendChatMessage(thread, "user", "You", result.question || $("question").value || "");
+      ensureQuestionMessage(thread);
       appendAssistantAnswer(thread, result);
     }
 
     function appendChatMessage(thread, role, label, text) {
       const message = document.createElement("div");
       message.className = `chat-message ${role}`;
+      message.dataset.messageRole = role;
       const labelNode = document.createElement("div");
       labelNode.className = "chat-label";
       labelNode.textContent = label;
@@ -969,17 +983,6 @@ INDEX_HTML = """<!doctype html>
 
     function buildCropMap(result) {
       const crops = new Map();
-      (result.evidence_packets || []).forEach((packet) => {
-        if (!packet.id || !packet.crop_path) return;
-        crops.set(packet.id, {
-          id: packet.id,
-          marker: `[SHOW_CROP:${packet.id}]`,
-          type: packet.type,
-          page: packet.page,
-          crop_path: packet.crop_path,
-          source_page_path: packet.source_page_path
-        });
-      });
       (result.shown_crops || []).forEach((crop) => {
         const id = crop.id || cropIdFromMarker(crop.marker);
         if (id) crops.set(id, crop);
@@ -991,7 +994,7 @@ INDEX_HTML = """<!doctype html>
       const ids = new Set();
       (hyperedges || []).forEach((edge) => {
         (edge.nodes || []).forEach((node) => {
-          const id = node.node_id || node.id;
+          const id = typeof node === "string" ? node : (node.node_id || node.id);
           if (id) ids.add(id);
         });
       });

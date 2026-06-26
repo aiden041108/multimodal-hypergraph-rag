@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping
 
 from src.construction._dotenv import load_dotenv
 from src.tools.config import generation_llm_model
@@ -18,28 +18,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Answer a question from a linked Relational HyperGraph and Evidence Blocks."
+        description=(
+            "Answer a question from a linked Relational HyperGraph and "
+            "Evidence Blocks."
+        )
     )
+    parser.add_argument("corpus", help="Corpus ID, for example circuit or nasa_ntrs.")
     parser.add_argument("question", help="Question to answer.")
     parser.add_argument(
-        "--corpus-id",
-        default=None,
-        help="Corpus ID under data/evidence_blocks and data/hypergraphs.",
-    )
-    parser.add_argument(
-        "--graph-path",
-        default=None,
-        help="Path to linked_relational_hypergraph.json.",
-    )
-    parser.add_argument(
-        "--evidence-blocks-path",
-        default=None,
-        help="Path to evidence_blocks.json.",
-    )
-    parser.add_argument(
-        "--model",
-        default=None,
-        help="Generation model. If omitted, requires GENERATION_LLM_MODEL.",
+        "--answer-mode",
+        choices=["default", "rq1"],
+        default="default",
+        help=(
+            "Answer style. rq1 uses normal orchestration and only changes "
+            "final output formatting."
+        ),
     )
     parser.add_argument(
         "--json",
@@ -54,16 +47,13 @@ def main() -> None:
     args = parser.parse_args()
 
     load_dotenv(PROJECT_ROOT / ".env")
-    graph_path, evidence_path = _resolve_paths(
-        corpus_id=args.corpus_id,
-        graph_path=args.graph_path,
-        evidence_blocks_path=args.evidence_blocks_path,
-    )
+    graph_path, evidence_path = _resolve_corpus_paths(args.corpus)
     result = answer_question(
         question=args.question,
         graph_path=graph_path,
         evidence_blocks_path=evidence_path,
-        model=args.model or generation_llm_model(),
+        model=generation_llm_model(),
+        answer_mode=args.answer_mode,
         progress_callback=None if args.no_progress else _print_progress,
     )
 
@@ -78,31 +68,25 @@ def main() -> None:
                     f"- {crop['marker']} [EB:{crop['id']} p.{crop['page']}] "
                     f"{crop['type']} {crop['crop_path']}"
                 )
-        if result.get("missing_crops"):
-            print("\nMissing crops:")
-            for crop in result["missing_crops"]:
-                print(
-                    f"- {crop['marker']} [EB:{crop['id']} p.{crop['page']}] "
-                    f"{crop['type']} {crop['crop_path']}"
-                )
 
 
-def _resolve_paths(
-    *,
-    corpus_id: Optional[str],
-    graph_path: Optional[str],
-    evidence_blocks_path: Optional[str],
-) -> tuple[Path, Path]:
-    if graph_path and evidence_blocks_path:
-        return Path(graph_path), Path(evidence_blocks_path)
+def _resolve_corpus_paths(corpus: str) -> tuple[Path, Path]:
+    corpus_id = corpus.strip()
     if not corpus_id:
-        raise SystemExit("Set --corpus-id or both --graph-path and --evidence-blocks-path.")
+        raise SystemExit("Set a corpus ID, for example: circuit")
 
     evidence_root = PROJECT_ROOT / "data" / "evidence_blocks" / corpus_id
-    return (
-        evidence_root / "linked_relational_hypergraph.json",
-        evidence_root / "evidence_blocks.json",
-    )
+    graph_path = evidence_root / "linked_relational_hypergraph.json"
+    evidence_path = evidence_root / "evidence_blocks.json"
+    missing = [path for path in (graph_path, evidence_path) if not path.exists()]
+    if missing:
+        missing_list = "\n".join(f"- {path}" for path in missing)
+        raise SystemExit(
+            f"Construct corpus '{corpus_id}' first:\n"
+            f"  python -m src.construction {corpus_id}\n"
+            f"Missing:\n{missing_list}"
+        )
+    return graph_path, evidence_path
 
 
 def _print_progress(event: Mapping[str, str]) -> None:
