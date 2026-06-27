@@ -1,8 +1,8 @@
-"""Compatibility wrapper for dynamic Generate orchestration.
+"""Compatibility wrapper for Generate orchestration.
 
 The active generation implementation lives in :mod:`src.generation.generate`.
 This module keeps the older ``answer_question`` API available for the UI while
-routing calls through the dynamic MCP-style orchestrator.
+routing calls through the active generation loop.
 """
 
 from __future__ import annotations
@@ -25,10 +25,9 @@ def answer_question(
     vdb_manifest_path: str | Path | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> dict[str, Any]:
-    """Answer a question using the dynamic Generate module.
+    """Answer a question using the Generate module.
 
-    Tool parameters such as retrieval width, expansion scope, and crop count are
-    intentionally selected by the orchestrator through tool-call arguments.
+    Tool parameters are intentionally selected inside the generation loop.
     """
     result = generate_answer(
         question=question,
@@ -59,7 +58,7 @@ def _legacy_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "answer": str(result.get("answer", "")).strip(),
         "route": route,
         "answer_mode": result.get("answer_mode", "default"),
-        "graph_engine": result.get("graph_engine", "dynamic_mcp_orchestrator"),
+        "graph_engine": result.get("graph_engine", "fixed_hypergraphrag_generate"),
         "flow": flow,
         "used_multimodal": used_multimodal,
         "shown_crops": shown_crops,
@@ -107,8 +106,8 @@ def _legacy_steps(raw_flow: list[Any]) -> list[dict[str, Any]]:
         if node.startswith("tool:"):
             message = f"도구 실행: {node.removeprefix('tool:')}"
             stage = "tool_call"
-        elif node == "orchestrator":
-            message = "오케스트레이터 판단 중"
+        elif node in {"orchestrator", "controller"}:
+            message = "근거 판단 중"
             stage = "decision"
         else:
             message = node
@@ -172,18 +171,48 @@ def _compact_semantic_queries(raw_queries: Any) -> list[dict[str, Any]]:
         output.append(
             _drop_empty(
                 {
+                    "id": _compact_text(raw.get("id", ""), 40),
                     "query": _compact_text(raw.get("query", ""), 180),
-                    "status": _compact_text(raw.get("status", ""), 40),
-                    "completion_type": _compact_text(
-                        raw.get("completion_type", ""), 60
+                    "state": _compact_text(
+                        raw.get("state", raw.get("status", "")), 40
                     ),
-                    "sources": _compact_semantic_query_sources(
-                        raw.get("sources", [])
+                    "completion_reason": _compact_text(
+                        raw.get("completion_reason", raw.get("completion_type", "")),
+                        60,
                     ),
-                    "search_leads": _compact_search_leads(
-                        raw.get("search_leads", [])
+                    "note": _compact_text(
+                        raw.get("note", raw.get("source_notes", "")),
+                        220,
                     ),
-                    "source_notes": _compact_text(raw.get("source_notes", ""), 160),
+                    "retrieve_log": _compact_query_logs(raw.get("retrieve_log", [])),
+                    "crop_log": _compact_query_logs(raw.get("crop_log", [])),
+                }
+            )
+        )
+    return output
+
+
+def _compact_query_logs(raw_logs: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_logs, Sequence) or isinstance(raw_logs, (str, bytes)):
+        return []
+    output: list[dict[str, Any]] = []
+    for raw in raw_logs[:4]:
+        if not isinstance(raw, Mapping):
+            continue
+        output.append(
+            _drop_empty(
+                {
+                    "query": _compact_text(raw.get("query", ""), 120),
+                    "evidence_block_id": _compact_text(
+                        raw.get("evidence_block_id", ""), 80
+                    ),
+                    "projection_query": _compact_text(
+                        raw.get("projection_query", ""), 120
+                    ),
+                    "hyperedge_count": len(raw.get("hyperedges", []) or []),
+                    "node_count": len(raw.get("nodes", []) or []),
+                    "relevant": raw.get("relevant"),
+                    "answer": _compact_text(raw.get("answer", ""), 120),
                 }
             )
         )
@@ -238,9 +267,11 @@ def _compact_tool_arguments(tool: str, raw_arguments: Any) -> dict[str, Any]:
     if not isinstance(raw_arguments, Mapping):
         return {}
     arguments = dict(raw_arguments)
-    if tool == "retrieve":
+    if tool in {"retrieve", "retrieve_hyperedge"}:
         return _drop_empty(
             {
+                "query_id": _compact_text(arguments.get("query_id", ""), 40),
+                "query": _compact_text(arguments.get("query", ""), 180),
                 "target_query": _compact_text(arguments.get("target_query", ""), 180),
                 "limit": arguments.get("limit"),
                 "grounded_by": _limited_strings(arguments.get("grounded_by", [])),
@@ -256,14 +287,27 @@ def _compact_tool_arguments(tool: str, raw_arguments: Any) -> dict[str, Any]:
                 "grounded_by": _limited_strings(arguments.get("grounded_by", [])),
             }
         )
-    if tool == "crops":
+    if tool in {"crops", "invest_evidence_block"}:
         return _drop_empty(
             {
+                "query_id": _compact_text(arguments.get("query_id", ""), 40),
                 "target_query": _compact_text(arguments.get("target_query", ""), 180),
+                "projection_query": _compact_text(
+                    arguments.get("projection_query", ""), 180
+                ),
                 "evidence_block_ids": _limited_strings(
                     arguments.get("evidence_block_ids")
                 ),
                 "grounded_by": _limited_strings(arguments.get("grounded_by", [])),
+            }
+        )
+    if tool == "select_evidence":
+        return _drop_empty(
+            {
+                "target_query": _compact_text(arguments.get("target_query", ""), 180),
+                "candidate_evidence_block_ids": _limited_strings(
+                    arguments.get("candidate_evidence_block_ids")
+                ),
             }
         )
     return {
@@ -286,7 +330,7 @@ def _compact_observation(observation: Mapping[str, Any] | None) -> dict[str, Any
             "error": _compact_text(observation.get("error", ""), 180),
         }
     )
-    if tool == "retrieve":
+    if tool in {"retrieve", "retrieve_hyperedge"}:
         hyperedges = [
             edge for edge in data.get("hyperedges", []) or [] if isinstance(edge, Mapping)
         ]
@@ -330,7 +374,7 @@ def _compact_observation(observation: Mapping[str, Any] | None) -> dict[str, Any
                 }
             )
         )
-    elif tool == "crops":
+    elif tool in {"crops", "invest_evidence_block"}:
         inspected = [
             block
             for block in data.get("inspected_crops", []) or []
@@ -340,10 +384,24 @@ def _compact_observation(observation: Mapping[str, Any] | None) -> dict[str, Any
         output.update(
             _drop_empty(
                 {
-                    "request": _compact_tool_arguments("crops", request),
+                    "request": _compact_tool_arguments(tool, request),
                     "inspected_crop_count": len(inspected),
                     "crop_ids": _limited_strings(
                         _record_id(block, "evidence_block_id") for block in inspected
+                    ),
+                }
+            )
+        )
+    elif tool == "select_evidence":
+        candidates = [
+            block for block in data.get("candidates", []) or [] if isinstance(block, Mapping)
+        ]
+        output.update(
+            _drop_empty(
+                {
+                    "candidate_count": len(candidates),
+                    "selected_crop_ids": _limited_strings(
+                        data.get("inspect_evidence_block_ids")
                     ),
                 }
             )

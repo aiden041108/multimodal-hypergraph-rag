@@ -552,10 +552,10 @@ INDEX_HTML = """<!doctype html>
       </div>
       <label>Generate Loop</label>
       <div class="policy" aria-label="retrieval policy">
-        <div class="policy-row"><span>engine</span><strong>dynamic_mcp_orchestrator</strong></div>
-        <div class="policy-row"><span>available tools</span><strong>retrieve / expand / crops</strong></div>
-        <div class="policy-row"><span>tool args</span><strong>LLM selected</strong></div>
-        <div class="policy-row"><span>native crops</span><strong>on demand</strong></div>
+        <div class="policy-row"><span>engine</span><strong>fixed_hypergraphrag_generate</strong></div>
+        <div class="policy-row"><span>available tools</span><strong>retrieve_hyperedge / invest_evidence_block</strong></div>
+        <div class="policy-row"><span>evidence selector</span><strong>inspect request list</strong></div>
+        <div class="policy-row"><span>native crops</span><strong>query-conditioned</strong></div>
       </div>
       <div class="actions">
         <button class="secondary" id="reload">Reload</button>
@@ -735,10 +735,13 @@ INDEX_HTML = """<!doctype html>
       const details = normalizeDetails(event.details);
       let base = event.message || "작업 중";
       if (node === "start") base = "준비 중";
-      if (node === "orchestrator") base = "생각 중";
+      if (node === "orchestrator" || node === "controller") base = "근거 판단 중";
       if (node === "tool:retrieve") base = stage === "tool_result" ? "문서 검색 완료" : "문서 찾는 중";
+      if (node === "tool:retrieve_hyperedge") base = stage === "tool_result" ? "hyperedge 검색 완료" : "hyperedge 찾는 중";
       if (node === "tool:expand") base = stage === "tool_result" ? "관련 근거 확장 완료" : "관련 근거 확장 중";
       if (node === "tool:crops") base = stage === "tool_result" ? "원본 crop 확인 완료" : "원본 crop 확인 중";
+      if (node === "tool:invest_evidence_block") base = stage === "tool_result" ? "evidence block 확인 완료" : "evidence block 확인 중";
+      if (node === "tool:answer") base = "답변 정리 중";
       if (node === "end" || stage === "complete") base = "답변 정리 중";
       return details.length ? `${base}: ${details.join(" · ")}` : base;
     }

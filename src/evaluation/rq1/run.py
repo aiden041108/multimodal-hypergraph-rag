@@ -13,8 +13,10 @@ import json
 import mimetypes
 import os
 import re
+import string
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -34,8 +36,18 @@ from src.tools.config import generation_llm_model
 from src.tools.llm import call_llm_json, supports_temperature_zero
 
 EVALUATION_MODE = "rq1_existing_qa_evaluation"
-EVALUATION_RUNNER_VERSION = "rq1-eval-v1"
+EVALUATION_RUNNER_VERSION = "rq1-eval-v2"
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+HGRAG_GENERATION_METRICS = (
+    "comprehensiveness",
+    "knowledgeability",
+    "correctness",
+    "relevance",
+    "diversity",
+    "logical_coherence",
+    "factuality",
+)
 
 JUDGE_SYSTEM_PROMPT = """\
 You are grading RQ1 short-answer predictions.
@@ -65,6 +77,32 @@ Rules:
   the question is answerable from the reference.
 - Do not require explanations in the generated answer; RQ1 expects short final
   answers.
+
+Return JSON only.
+"""
+
+GENERATION_QUALITY_SYSTEM_PROMPT = """\
+You are evaluating a generated RQ1 answer using the HyperGraphRAG generation
+quality rubric.
+
+RQ1 measures representational richness preservation: whether multimodal
+evidence such as charts, tables, diagrams, formulas, and layout regions remains
+answerable after HyperGraphRAG retrieval and native evidence inspection.
+
+Score each metric on a 0-10 integer scale:
+- comprehensiveness: whether all important answer-relevant aspects are covered.
+- knowledgeability: whether the answer reflects domain-relevant understanding.
+- correctness: whether the answer is logically and factually correct.
+- relevance: whether the answer directly addresses the question.
+- diversity: whether the retrieved reasoning path preserves distinct visual or
+  structural information instead of collapsing to generic text.
+- logical_coherence: whether the answer follows from the retrieved/inspected
+  evidence without contradiction.
+- factuality: whether the answer is grounded in verifiable retrieved or
+  inspected evidence.
+
+Use the gold answer and reference model answer as references, not exact strings.
+Do not reward long explanations; RQ1 expects short direct answers.
 
 Return JSON only.
 """
@@ -124,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     log("Mode: evaluation only; reads existing QA set and does not generate QA pairs")
     log(f"Model: {model}")
     log(
-        "Answer mode: rq1; normal retrieve/expand/crops orchestration; "
+        "Answer mode: rq1; normal retrieve/invest static generation; "
         "answer-only finalization; crop display disabled"
     )
     if args.skip_judge:
@@ -182,7 +220,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "tool_calls": result.get("tool_calls", []),
                 "observations": result.get("observations", []),
             }
+            row["multimodal_evaluation"] = build_multimodal_evaluation(
+                row=row,
+                result=result,
+            )
             if args.skip_judge:
+                row["hypergraphrag_scores"] = build_hypergraphrag_scores(
+                    row=row,
+                    model=None,
+                )
                 row["judge"] = {
                     "enabled": False,
                     "model": "",
@@ -209,6 +255,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                 )
                 log(f"[{index}/{len(selected)}] judging answer...")
                 row["judge"] = judge_answer(row=row, model=judge_model)
+                row["hypergraphrag_scores"] = build_hypergraphrag_scores(
+                    row=row,
+                    model=judge_model,
+                )
                 log(
                     f"[{index}/{len(selected)}] judge={row['judge']['verdict']} "
                     f"score={row['judge']['score']}"
@@ -375,8 +425,17 @@ def run_judge_only(*, args: argparse.Namespace, qa_dir: Path) -> None:
             f"[{display_index}/{len(selected)}] reference="
             f"{judged_row.get('reference_answer', '')}"
         )
+        if not isinstance(judged_row.get("multimodal_evaluation"), Mapping):
+            judged_row["multimodal_evaluation"] = build_multimodal_evaluation(
+                row=judged_row,
+                result=judged_row,
+            )
         log(f"[{display_index}/{len(selected)}] judging {judged_row.get('id', '')}")
         judged_row["judge"] = judge_answer(row=judged_row, model=judge_model)
+        judged_row["hypergraphrag_scores"] = build_hypergraphrag_scores(
+            row=judged_row,
+            model=judge_model,
+        )
         log(
             f"[{display_index}/{len(selected)}] judge={judged_row['judge']['verdict']} "
             f"score={judged_row['judge']['score']}"
@@ -597,7 +656,7 @@ def summarize_observation(observation: Mapping[str, Any] | None) -> dict[str, An
         "summary": observation.get("summary", ""),
         "error": observation.get("error", ""),
     }
-    if tool == "retrieve":
+    if tool in {"retrieve", "retrieve_hyperedge"}:
         hyperedges = [
             edge for edge in data.get("hyperedges", []) or [] if isinstance(edge, Mapping)
         ]
@@ -605,6 +664,7 @@ def summarize_observation(observation: Mapping[str, Any] | None) -> dict[str, An
         summary.update(
             {
                 "query": data.get("query", ""),
+                "request": data.get("request", {}),
                 "hyperedge_count": len(hyperedges),
                 "node_count": len(nodes),
                 "hyperedge_ids": [edge.get("hyperedge_id", "") for edge in hyperedges],
@@ -632,7 +692,7 @@ def summarize_observation(observation: Mapping[str, Any] | None) -> dict[str, An
                 ],
             }
         )
-    elif tool == "crops":
+    elif tool in {"crops", "invest_evidence_block"}:
         inspected = [
             block
             for block in data.get("inspected_crops", []) or []
@@ -645,7 +705,266 @@ def summarize_observation(observation: Mapping[str, Any] | None) -> dict[str, An
                 "crop_ids": [block.get("evidence_block_id", "") for block in inspected],
             }
         )
+    elif tool == "select_evidence":
+        candidates = [
+            block for block in data.get("candidates", []) or [] if isinstance(block, Mapping)
+        ]
+        summary.update(
+            {
+                "request": data.get("request", {}),
+                "candidate_count": len(candidates),
+                "selected_crop_ids": data.get("inspect_evidence_block_ids", []),
+                "selection_notes": data.get("selection_notes", {}),
+            }
+        )
     return summary
+
+
+def build_multimodal_evaluation(
+    *,
+    row: Mapping[str, Any],
+    result: Mapping[str, Any],
+) -> dict[str, Any]:
+    expected_page = coerce_page_number(row.get("source_page_number"))
+    expected_source = str(row.get("source_path", "") or "").strip()
+    observations = [
+        observation
+        for observation in result.get("observations", row.get("observations", [])) or []
+        if isinstance(observation, Mapping)
+    ]
+    retrieved_pages: list[int] = []
+    retrieved_hyperedge_ids: list[str] = []
+    selected_crop_ids: list[str] = []
+    inspected_crop_ids: list[str] = []
+    inspected_pages: list[int] = []
+    inspected_sources: list[str] = []
+    relevant_crop_ids: list[str] = []
+
+    selection = result.get("answer_source_selection", row.get("answer_source_selection", {}))
+    if isinstance(selection, Mapping):
+        selected_crop_ids.extend(_string_list(selection.get("crop_ids", [])))
+
+    for observation in observations:
+        data = observation.get("data", {})
+        if not isinstance(data, Mapping):
+            continue
+        tool = str(observation.get("tool", "")).strip()
+        if tool in {"retrieve", "retrieve_hyperedge"}:
+            for edge in data.get("hyperedges", []) or []:
+                if not isinstance(edge, Mapping):
+                    continue
+                edge_id = str(edge.get("hyperedge_id") or edge.get("id") or "").strip()
+                if edge_id:
+                    retrieved_hyperedge_ids.append(edge_id)
+                for page in edge.get("pages", []) or []:
+                    page_number = coerce_page_number(page)
+                    if page_number is not None:
+                        retrieved_pages.append(page_number)
+        elif tool == "select_evidence":
+            selected_crop_ids.extend(_string_list(data.get("inspect_evidence_block_ids", [])))
+        elif tool in {"crops", "invest_evidence_block"}:
+            for block in data.get("inspected_crops", []) or []:
+                if not isinstance(block, Mapping):
+                    continue
+                crop_id = str(block.get("evidence_block_id") or "").strip()
+                if crop_id:
+                    inspected_crop_ids.append(crop_id)
+                page_number = coerce_page_number(block.get("page"))
+                if page_number is not None:
+                    inspected_pages.append(page_number)
+                source = str(block.get("source", "") or "").strip()
+                if source:
+                    inspected_sources.append(source)
+            interpretation = data.get("crop_interpretation", {})
+            if isinstance(interpretation, Mapping):
+                for item in interpretation.get("items", []) or []:
+                    if isinstance(item, Mapping) and item.get("relevant"):
+                        crop_id = str(item.get("evidence_block_id") or "").strip()
+                        if crop_id:
+                            relevant_crop_ids.append(crop_id)
+
+    retrieved_pages = _unique_ints(retrieved_pages)
+    inspected_pages = _unique_ints(inspected_pages)
+    selected_crop_ids = _unique_strings(selected_crop_ids)
+    inspected_crop_ids = _unique_strings(inspected_crop_ids)
+    relevant_crop_ids = _unique_strings(relevant_crop_ids)
+    source_page_retrieved = expected_page is not None and expected_page in retrieved_pages
+    source_page_inspected = expected_page is not None and expected_page in inspected_pages
+    used_multimodal = bool(result.get("used_multimodal", row.get("used_multimodal", False)))
+    source_path_inspected = bool(
+        expected_source
+        and any(expected_source in source or Path(expected_source).name in source for source in inspected_sources)
+    )
+    if source_page_inspected or source_path_inspected:
+        coverage = 1.0
+    elif relevant_crop_ids:
+        coverage = 0.85
+    elif used_multimodal and inspected_crop_ids:
+        coverage = 0.7
+    elif selected_crop_ids:
+        coverage = 0.55
+    elif source_page_retrieved:
+        coverage = 0.4
+    else:
+        coverage = 0.0
+    return {
+        "expected_source_path": expected_source,
+        "expected_source_page_number": expected_page,
+        "retrieved_hyperedge_ids": _unique_strings(retrieved_hyperedge_ids),
+        "retrieved_pages": retrieved_pages,
+        "selected_crop_ids": selected_crop_ids,
+        "inspected_crop_ids": inspected_crop_ids,
+        "inspected_pages": inspected_pages,
+        "relevant_crop_ids": relevant_crop_ids,
+        "used_multimodal": used_multimodal,
+        "source_page_retrieved": source_page_retrieved,
+        "source_page_inspected": source_page_inspected,
+        "source_path_inspected": source_path_inspected,
+        "visual_source_coverage": coverage,
+        "rsim_method": "rq1_visual_source_coverage",
+    }
+
+
+def build_hypergraphrag_scores(
+    *,
+    row: Mapping[str, Any],
+    model: str | None,
+) -> dict[str, Any]:
+    em = answer_exact_match(row.get("gold_answer", ""), row.get("generated_answer", ""))
+    f1 = answer_f1(row.get("gold_answer", ""), row.get("generated_answer", ""))
+    multimodal_eval = row.get("multimodal_evaluation", {})
+    rsim = 0.0
+    if isinstance(multimodal_eval, Mapping):
+        rsim = float(multimodal_eval.get("visual_source_coverage", 0.0) or 0.0)
+    gen_quality = (
+        generation_quality_score(row=row, model=model, f1_score=f1)
+        if model
+        else {
+            "score": None,
+            "explanation": {},
+            "enabled": False,
+            "reason": "generation quality judge skipped",
+        }
+    )
+    return {
+        "em": em,
+        "f1": f1,
+        "rsim": rsim,
+        "rsim_method": "rq1_visual_source_coverage",
+        "gen": gen_quality.get("score"),
+        "gen_exp": gen_quality.get("explanation", {}),
+        "generation_quality": gen_quality,
+        "source": "HyperGraphRAG evaluation metrics adapted for RQ1 multimodal richness",
+    }
+
+
+def generation_quality_score(
+    *,
+    row: Mapping[str, Any],
+    model: str,
+    f1_score: float,
+) -> dict[str, Any]:
+    prompt = "\n".join(
+        [
+            "---Question---",
+            str(row.get("question", "")).strip(),
+            "",
+            "---Gold answer---",
+            str(row.get("gold_answer", "")).strip(),
+            "",
+            "---Reference model answer---",
+            str(row.get("reference_answer", "")).strip(),
+            "",
+            "---Generated answer---",
+            str(row.get("generated_answer", "")).strip(),
+            "",
+            "---Retrieved / inspected knowledge summary---",
+            retrieved_knowledge_text(row),
+            "",
+            "---Multimodal evaluation trace---",
+            json.dumps(row.get("multimodal_evaluation", {}), ensure_ascii=False, indent=2),
+            "",
+            "---Instructions---",
+            "Score all seven HyperGraphRAG generation quality metrics.",
+            "Use 0-10 integer scores. Return concise explanations.",
+        ]
+    )
+    try:
+        payload = call_llm_json(
+            llm_request(
+                model=model,
+                system_prompt=GENERATION_QUALITY_SYSTEM_PROMPT,
+                content=prompt,
+                response_format=generation_quality_response_format(),
+            ),
+            stage="rq1_generation_quality_judge",
+            context={"qa_id": row.get("id", "")},
+        )
+        raw_metrics = payload.get("metrics", {})
+        if not isinstance(raw_metrics, Mapping):
+            raw_metrics = {}
+        explanation: dict[str, dict[str, Any]] = {}
+        blended_scores: list[float] = []
+        for metric in HGRAG_GENERATION_METRICS:
+            item = raw_metrics.get(metric, {})
+            if not isinstance(item, Mapping):
+                item = {}
+            raw_score = min(10, max(0, coerce_int(item.get("score"), default=5)))
+            normalized_score = raw_score / 10
+            blended = (normalized_score + f1_score) / 2
+            blended_scores.append(blended)
+            explanation[metric] = {
+                "raw_score": raw_score,
+                "score": blended,
+                "explanation": str(item.get("explanation", "")).strip(),
+            }
+        return {
+            "enabled": True,
+            "model": model,
+            "score": sum(blended_scores) / len(blended_scores) if blended_scores else 0.0,
+            "explanation": explanation,
+            "blend": "mean((metric_score/10 + f1) / 2), matching HyperGraphRAG eval_g.py",
+        }
+    except Exception as exc:
+        explanation = {
+            metric: {
+                "raw_score": 5,
+                "score": (0.5 + f1_score) / 2,
+                "explanation": f"generation quality judge failed: {exc}",
+            }
+            for metric in HGRAG_GENERATION_METRICS
+        }
+        return {
+            "enabled": True,
+            "model": model,
+            "score": sum(item["score"] for item in explanation.values()) / len(explanation),
+            "explanation": explanation,
+            "error": str(exc),
+        }
+
+
+def retrieved_knowledge_text(row: Mapping[str, Any]) -> str:
+    chunks: list[str] = []
+    for observation in row.get("observations", []) or []:
+        if not isinstance(observation, Mapping):
+            continue
+        data = observation.get("data", {})
+        if not isinstance(data, Mapping):
+            continue
+        for edge in data.get("hyperedges", []) or []:
+            if isinstance(edge, Mapping):
+                chunks.append(str(edge.get("description", "")))
+                for block in edge.get("linked_evidence_blocks", []) or []:
+                    if isinstance(block, Mapping):
+                        chunks.append(str(block.get("projection_text", "")))
+        interpretation = data.get("crop_interpretation", {})
+        if isinstance(interpretation, Mapping):
+            for item in interpretation.get("items", []) or []:
+                if isinstance(item, Mapping):
+                    chunks.append(str(item.get("answer", "")))
+                    chunks.append(str(item.get("support", "")))
+                    chunks.append(str(item.get("note", "")))
+    return "\n".join(chunk for chunk in chunks if chunk.strip())[:12000]
 
 
 def generate_reference_answer(
@@ -964,6 +1283,43 @@ def judge_response_format() -> dict[str, Any]:
     }
 
 
+def generation_quality_response_format() -> dict[str, Any]:
+    metric_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["score", "explanation"],
+        "properties": {
+            "score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10,
+            },
+            "explanation": {"type": "string"},
+        },
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "rq1_generation_quality_judge",
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["metrics"],
+                "properties": {
+                    "metrics": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": list(HGRAG_GENERATION_METRICS),
+                        "properties": {
+                            metric: metric_schema for metric in HGRAG_GENERATION_METRICS
+                        },
+                    }
+                },
+            },
+        },
+    }
+
+
 def build_score_summary(rows: Sequence[Mapping[str, Any]], *, judge_model: str) -> dict[str, Any]:
     judged = [
         row for row in rows if isinstance(row.get("judge"), Mapping) and row["judge"].get("enabled")
@@ -981,6 +1337,16 @@ def build_score_summary(rows: Sequence[Mapping[str, Any]], *, judge_model: str) 
         for row in judged
         if row["judge"].get("score") is not None
     ]
+    hgrag_scores = [
+        row.get("hypergraphrag_scores", {})
+        for row in rows
+        if isinstance(row.get("hypergraphrag_scores"), Mapping)
+    ]
+    multimodal_rows = [
+        row.get("multimodal_evaluation", {})
+        for row in rows
+        if isinstance(row.get("multimodal_evaluation"), Mapping)
+    ]
     return {
         "evaluation_mode": EVALUATION_MODE,
         "evaluation_runner_version": EVALUATION_RUNNER_VERSION,
@@ -993,6 +1359,19 @@ def build_score_summary(rows: Sequence[Mapping[str, Any]], *, judge_model: str) 
         "accuracy": correct / total if total else 0.0,
         "partial_credit_accuracy": (correct + 0.5 * partial) / total if total else 0.0,
         "mean_score": sum(scores) / len(scores) if scores else 0.0,
+        "overall_em": mean_numeric(hgrag_scores, "em"),
+        "overall_f1": mean_numeric(hgrag_scores, "f1"),
+        "overall_rsim": mean_numeric(hgrag_scores, "rsim"),
+        "overall_gen": mean_numeric(hgrag_scores, "gen"),
+        "multimodal_richness": {
+            "used_multimodal_rate": mean_bool(multimodal_rows, "used_multimodal"),
+            "source_page_retrieved_rate": mean_bool(multimodal_rows, "source_page_retrieved"),
+            "source_page_inspected_rate": mean_bool(multimodal_rows, "source_page_inspected"),
+            "mean_visual_source_coverage": mean_numeric(
+                multimodal_rows,
+                "visual_source_coverage",
+            ),
+        },
         "by_category": build_group_summary(judged, field="category"),
         "by_visual_reasoning_type": build_group_summary(
             judged,
@@ -1036,6 +1415,25 @@ def build_group_summary(
         bucket["mean_score"] = bucket["score_sum"] / total_bucket
         del bucket["score_sum"]
     return groups
+
+
+def mean_numeric(rows: Sequence[Mapping[str, Any]], field: str) -> float:
+    values: list[float] = []
+    for row in rows:
+        value = row.get(field)
+        if value is None:
+            continue
+        try:
+            values.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    return sum(values) / len(values) if values else 0.0
+
+
+def mean_bool(rows: Sequence[Mapping[str, Any]], field: str) -> float:
+    if not rows:
+        return 0.0
+    return sum(1 for row in rows if bool(row.get(field))) / len(rows)
 
 
 def print_answer_table(rows: Sequence[Mapping[str, Any]]) -> None:
@@ -1172,6 +1570,31 @@ def normalize_answer(value: Any) -> str:
     return text
 
 
+def answer_exact_match(gold_answer: Any, generated_answer: Any) -> float:
+    return 1.0 if normalize_answer_for_metric(gold_answer) == normalize_answer_for_metric(generated_answer) else 0.0
+
+
+def answer_f1(gold_answer: Any, generated_answer: Any) -> float:
+    gold_tokens = normalize_answer_for_metric(gold_answer).split()
+    predicted_tokens = normalize_answer_for_metric(generated_answer).split()
+    if not gold_tokens or not predicted_tokens:
+        return 0.0
+    common = Counter(predicted_tokens) & Counter(gold_tokens)
+    same = sum(common.values())
+    if same == 0:
+        return 0.0
+    precision = same / len(predicted_tokens)
+    recall = same / len(gold_tokens)
+    return 2 * precision * recall / (precision + recall)
+
+
+def normalize_answer_for_metric(value: Any) -> str:
+    text = str(value or "").lower()
+    text = "".join(ch for ch in text if ch not in set(string.punctuation))
+    text = re.sub(r"\b(a|an|the)\b", " ", text)
+    return " ".join(text.split())
+
+
 def normalize_verdict(value: Any) -> str:
     verdict = str(value or "").strip().lower()
     if verdict in {"correct", "partial", "incorrect"}:
@@ -1185,6 +1608,48 @@ def coerce_score(value: Any) -> int:
     except (TypeError, ValueError):
         return 0
     return min(5, max(0, score))
+
+
+def coerce_int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, Sequence):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _unique_strings(values: Sequence[Any]) -> list[str]:
+    output: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        text = str(value).strip()
+        if text and text not in seen:
+            seen.add(text)
+            output.append(text)
+    return output
+
+
+def _unique_ints(values: Sequence[Any]) -> list[int]:
+    output: list[int] = []
+    seen: set[int] = set()
+    for value in values:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number not in seen:
+            seen.add(number)
+            output.append(number)
+    return output
 
 
 def log(message: str) -> None:

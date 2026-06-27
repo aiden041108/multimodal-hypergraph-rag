@@ -159,9 +159,7 @@ def _extract_query_terms_hgrag(
 
 def _extract_query_terms_with_llm(*, query: str, model: str) -> str:
     prompt = build_extraction_prompt(
-        text=query,
-        page_number=0,
-        source_id="query",
+        input_text=query,
         entity_types=["CONCEPT", "METHOD", "METRIC", "DATASET", "TOOL"],
     )
     temperature_kwargs = {"temperature": 0} if supports_temperature_zero(model) else {}
@@ -185,7 +183,15 @@ def _parse_query_extraction_records(answer: str) -> Dict[str, Any]:
         if not fields:
             continue
         record_type = fields[0].strip().strip("\"'").casefold()
-        if record_type == "low_level_keywords" and len(fields) >= 2:
+        if record_type == "entity" and len(fields) >= 2:
+            keyword = fields[1].strip().strip("\"'")
+            if keyword:
+                low.append(keyword.upper())
+        elif record_type == "hyper-relation" and len(fields) >= 2:
+            keyword = fields[1].strip().strip("\"'")
+            if keyword:
+                high.append(f"<hyperedge>{keyword}")
+        elif record_type == "low_level_keywords" and len(fields) >= 2:
             low.extend(
                 keyword.strip().strip("\"'")
                 for keyword in fields[1].split(",")
@@ -202,15 +208,18 @@ def _parse_query_extraction_records(answer: str) -> Dict[str, Any]:
 
 def _split_query_records(answer: str) -> list[str]:
     clean_answer = answer.split(COMPLETION_DELIMITER, 1)[0]
-    return [
-        record.strip()
-        for record in clean_answer.split(RECORD_DELIMITER)
-        if record.strip()
-    ]
+    parts = re.split(rf"\s*(?:\*\*)?{re.escape(RECORD_DELIMITER)}(?:\*\*)?\s*", clean_answer)
+    records = [part.strip() for part in parts if part.strip()]
+    if len(records) > 1:
+        return records
+    return re.findall(r"\([^()]*\)", clean_answer)
 
 
 def _record_fields(record: str) -> list[str]:
-    fields = [field.strip() for field in record.split(TUPLE_DELIMITER)]
+    text = record.strip().strip(",")
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1]
+    fields = [field.strip().strip("\"'") for field in text.split(TUPLE_DELIMITER)]
     return [field for field in fields if field]
 
 
