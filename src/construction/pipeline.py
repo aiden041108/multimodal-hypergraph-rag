@@ -197,7 +197,7 @@ def _stage_parse_corpus(pipeline_run: PipelineRun) -> None:
     manifest_path = _parsed_manifest_path(pipeline_run.corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [1/4] Parsing PDFs into corpus pages")
+    print("  [1/4] Parsing PDFs into corpus pages")
     print(f"{'─' * 70}")
 
     if _has_complete_parsed_pages(parsed_root) and manifest_path.exists():
@@ -217,7 +217,7 @@ def _stage_build_hypergraph(corpus_id: str) -> None:
     hypergraph_path = _hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [2/4] Relational HyperGraph Construction — one graph for corpus")
+    print("  [2/4] Relational HyperGraph Construction — one graph for corpus")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
@@ -241,7 +241,7 @@ def _stage_build_evidence(corpus_id: str) -> None:
     linked_graph_path = _linked_hypergraph_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [3/4] Evidence Construction + Graph Linking")
+    print("  [3/4] Evidence Construction + Graph Linking")
     print(f"{'─' * 70}")
 
     if not parsed_pages_dir.exists():
@@ -268,7 +268,7 @@ def _stage_build_vdb(corpus_id: str) -> None:
     vdb_manifest = _vdb_manifest_path(corpus_id)
 
     print(f"\n{'─' * 70}")
-    print(f"  [4/4] VDB Construction — embedding nodes and hyperedges")
+    print("  [4/4] VDB Construction — embedding nodes and hyperedges")
     print(f"{'─' * 70}")
 
     if not linked_graph_path.exists():

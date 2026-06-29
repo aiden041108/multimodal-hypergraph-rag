@@ -24,16 +24,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.construction._dotenv import load_dotenv
-from src.evaluation.rq1.policy import RQ1_QA_POLICY_VERSION
-from src.evaluation.rq1.validation import (
+from src.construction._dotenv import load_dotenv  # noqa: E402
+from src.evaluation.rq1.policy import RQ1_QA_POLICY_VERSION  # noqa: E402
+from src.evaluation.rq1.validation import (  # noqa: E402
     build_qa_validation_summary,
     validate_qa_row,
     validate_qa_rows,
 )
-from src.generation.generate import generate_answer
-from src.tools.config import generation_llm_model
-from src.tools.llm import call_llm_json, supports_temperature_zero
+from src.generation.generate import generate_answer  # noqa: E402
+from src.tools.config import generation_llm_model  # noqa: E402
+from src.tools.llm import call_llm_json, supports_temperature_zero  # noqa: E402
 
 EVALUATION_MODE = "rq1_existing_qa_evaluation"
 EVALUATION_RUNNER_VERSION = "rq1-eval-v2"

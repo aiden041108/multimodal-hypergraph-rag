@@ -30,7 +30,7 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF — PDF 파싱 및 렌더링
 
@@ -43,6 +43,10 @@ from .io import (
     write_json,
     write_text,
 )
+
+if TYPE_CHECKING:
+    from docling.datamodel.pipeline_options import AcceleratorDevice
+    from docling.document_converter import DocumentConverter
 
 
 # ═══════════════════════════════════════════════════════════════════════════

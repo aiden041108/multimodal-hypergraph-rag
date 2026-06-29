@@ -291,7 +291,11 @@ def _select_evidence_blocks(
         if isinstance(candidate, Mapping)
     ]
     if not candidates:
-        return {"inspect_requests": [], "inspect_evidence_block_ids": [], "selection_notes": {}}
+        return {
+            "inspect_requests": [],
+            "inspect_evidence_block_ids": [],
+            "selection_notes": {},
+        }
     prompt = "\n".join(
         [
             "---Question---",
@@ -303,7 +307,11 @@ def _select_evidence_blocks(
             "---Instructions---",
             "Select any evidence blocks whose native crop may be needed to answer the question.",
             "For each candidate, reason from the projection text and linked hyperedges.",
-            "Include a candidate only when there is a logically valid reason to inspect it, or when the crop is logically worth inspecting to verify information needed by the question.",
+            (
+                "Include a candidate only when there is a logically valid reason to "
+                "inspect it, or when the crop is logically worth inspecting to verify "
+                "information needed by the question."
+            ),
             "For every selected block, write a specific projection_query telling the VLM what to inspect.",
             "The projection_query must be grounded in the linked hyperedge descriptions and evidence projection text.",
             "Return JSON only.",
@@ -322,7 +330,9 @@ def _select_evidence_blocks(
     return _normalize_evidence_selection(payload, candidates=candidates, context=context)
 
 
-def _selector_candidates_for_prompt(candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _selector_candidates_for_prompt(
+    candidates: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
     output: list[dict[str, Any]] = []
     for candidate in candidates[:SELECTOR_CANDIDATE_LIMIT]:
         linked_hyperedges = []
@@ -375,7 +385,9 @@ def _normalize_evidence_selection(
             continue
         if evidence_id in seen:
             continue
-        projection_query = str(raw.get("projection_query") or raw.get("query") or "").strip()
+        projection_query = str(
+            raw.get("projection_query") or raw.get("query") or ""
+        ).strip()
         if not projection_query:
             invalid.append(f"{evidence_id} is missing projection_query")
         candidate = candidate_by_id.get(evidence_id)
@@ -388,10 +400,14 @@ def _normalize_evidence_selection(
             invalid.append(f"{evidence_id} is not an inspectable evidence type")
         linked_hyperedge_ids = _string_list(raw.get("linked_hyperedge_ids", []))
         if candidate is not None:
-            allowed_edge_ids = set(_string_list(candidate.get("linked_hyperedge_ids", [])))
+            allowed_edge_ids = set(
+                _string_list(candidate.get("linked_hyperedge_ids", []))
+            )
             if linked_hyperedge_ids:
                 bad_edge_ids = [
-                    edge_id for edge_id in linked_hyperedge_ids if edge_id not in allowed_edge_ids
+                    edge_id
+                    for edge_id in linked_hyperedge_ids
+                    if edge_id not in allowed_edge_ids
                 ]
                 if bad_edge_ids:
                     invalid.append(
@@ -399,17 +415,20 @@ def _normalize_evidence_selection(
                         + ", ".join(bad_edge_ids)
                     )
             else:
-                linked_hyperedge_ids = _string_list(candidate.get("linked_hyperedge_ids", []))
+                linked_hyperedge_ids = _string_list(
+                    candidate.get("linked_hyperedge_ids", [])
+                )
         if evidence_id and projection_query and candidate is not None and block is not None:
+            selection_note = str(
+                raw.get("selection_note") or raw.get("note") or raw.get("reason") or ""
+            ).strip()
             seen.add(evidence_id)
             requests.append(
                 {
                     "evidence_block_id": evidence_id,
                     "projection_query": projection_query,
                     "linked_hyperedge_ids": linked_hyperedge_ids,
-                    "selection_note": str(
-                        raw.get("selection_note") or raw.get("note") or raw.get("reason") or ""
-                    ).strip(),
+                    "selection_note": selection_note,
                 }
             )
     if invalid:
@@ -1263,18 +1282,27 @@ def _tool_call_progress_details(call: Mapping[str, Any]) -> list[str]:
     if not isinstance(arguments, Mapping):
         arguments = {}
     details: list[str] = []
-    if call.get("tool") in {"retrieve", "retrieve_hyperedge"}:
+    tool = call.get("tool")
+    if tool in {"retrieve", "retrieve_hyperedge"}:
         details.append(f"query={_compact_inline(arguments.get('query', ''), 160)}")
-        details.append(f"top_hyperedges={arguments.get('top_hyperedges', STATIC_RETRIEVE_LIMIT)}")
-    elif call.get("tool") == "select_evidence":
-        details.append(f"target_query={_compact_inline(arguments.get('target_query', ''), 160)}")
+        details.append(
+            f"top_hyperedges={arguments.get('top_hyperedges', STATIC_RETRIEVE_LIMIT)}"
+        )
+    elif tool == "select_evidence":
+        details.append(
+            f"target_query={_compact_inline(arguments.get('target_query', ''), 160)}"
+        )
         _append_ids_detail(
             details,
             "candidate_evidence_block_ids",
             arguments.get("candidate_evidence_block_ids"),
         )
-    elif call.get("tool") == "invest_evidence_block":
-        _append_ids_detail(details, "evidence_block_ids", arguments.get("evidence_block_ids"))
+    elif tool == "invest_evidence_block":
+        _append_ids_detail(
+            details,
+            "evidence_block_ids",
+            arguments.get("evidence_block_ids"),
+        )
         details.append(
             f"projection_query={_compact_inline(arguments.get('projection_query', ''), 160)}"
         )
@@ -1291,18 +1319,34 @@ def _tool_result_progress_details(observation: Mapping[str, Any]) -> list[str]:
     tool = str(observation.get("tool") or "").strip()
     details = [_compact_inline(str(observation.get("summary") or ""), 220)]
     if tool in {"retrieve", "retrieve_hyperedge"}:
-        hyperedges = [edge for edge in data.get("hyperedges", []) or [] if isinstance(edge, Mapping)]
+        hyperedges = [
+            edge
+            for edge in data.get("hyperedges", []) or []
+            if isinstance(edge, Mapping)
+        ]
         nodes = [node for node in data.get("nodes", []) or [] if isinstance(node, Mapping)]
         details.append(f"retrieved hyperedges={len(hyperedges)}, nodes={len(nodes)}")
-        _append_ids_detail(details, "hyperedge_ids", [edge.get("hyperedge_id", "") for edge in hyperedges])
+        _append_ids_detail(
+            details,
+            "hyperedge_ids",
+            [edge.get("hyperedge_id", "") for edge in hyperedges],
+        )
     elif tool == "select_evidence":
         selected_ids = _string_list(data.get("inspect_evidence_block_ids", []))
         details.append(f"selected={len(selected_ids)}")
         _append_ids_detail(details, "evidence_block_ids", selected_ids)
     elif tool == "invest_evidence_block":
-        inspected = [block for block in data.get("inspected_crops", []) or [] if isinstance(block, Mapping)]
+        inspected = [
+            block
+            for block in data.get("inspected_crops", []) or []
+            if isinstance(block, Mapping)
+        ]
         details.append(f"inspected={len(inspected)}")
-        _append_ids_detail(details, "evidence_block_ids", [block.get("evidence_block_id", "") for block in inspected])
+        _append_ids_detail(
+            details,
+            "evidence_block_ids",
+            [block.get("evidence_block_id", "") for block in inspected],
+        )
     return [detail for detail in details if detail]
 
 

@@ -26,8 +26,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.construction._dotenv import load_dotenv
-from src.evaluation.rq1.policy import (
+from src.construction._dotenv import load_dotenv  # noqa: E402
+from src.evaluation.rq1.policy import (  # noqa: E402
     MAX_SHORT_ANSWER_WORDS,
     RQ1_QA_POLICY,
     RQ1_QA_POLICY_VERSION,
@@ -38,8 +38,8 @@ from src.evaluation.rq1.policy import (
     normalize_policy_text,
     word_count,
 )
-from src.evaluation.rq1.validation import validate_qa_row, validate_qa_rows
-from src.tools.llm import call_llm_json, supports_temperature_zero
+from src.evaluation.rq1.validation import validate_qa_row, validate_qa_rows  # noqa: E402
+from src.tools.llm import call_llm_json, supports_temperature_zero  # noqa: E402
 
 CATEGORIES = ("FACT", "TREND", "COMPARISON", "RELATIONSHIP", "INTERPRETATION")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
