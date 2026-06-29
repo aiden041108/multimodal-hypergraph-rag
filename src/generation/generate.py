@@ -34,10 +34,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 STATIC_RETRIEVE_LIMIT = 60
 STATIC_EXPANSION_LIMIT = 50
 SELECTOR_CANDIDATE_LIMIT = 80
-SELECTOR_PROJECTION_TEXT_LIMIT = 700
-SELECTOR_HYPEREDGE_TEXT_LIMIT = 500
 SELECTOR_HYPEREDGE_LIMIT = 6
-LOG_TEXT_LIMIT = 900
 ANSWER_MODE_DEFAULT = "default"
 ANSWER_MODE_RQ1 = "rq1"
 ProgressCallback = Callable[[Mapping[str, Any]], None]
@@ -301,7 +298,7 @@ def _select_evidence_blocks(
             question,
             "",
             "---Retrieved linked evidence candidates---",
-            _json_preview(_selector_candidates_for_prompt(candidates), limit=18000),
+            _json_preview(_selector_candidates_for_prompt(candidates)),
             "",
             "---Instructions---",
             "Select any evidence blocks whose native crop may be needed to answer the question.",
@@ -336,10 +333,7 @@ def _selector_candidates_for_prompt(candidates: Sequence[Mapping[str, Any]]) -> 
                 {
                     "hyperedge_id": edge.get("hyperedge_id", ""),
                     "type": edge.get("type", ""),
-                    "description": _compact_inline(
-                        edge.get("description", ""),
-                        SELECTOR_HYPEREDGE_TEXT_LIMIT,
-                    ),
+                    "description": str(edge.get("description", "") or ""),
                 }
             )
             if len(linked_hyperedges) >= SELECTOR_HYPEREDGE_LIMIT:
@@ -349,10 +343,7 @@ def _selector_candidates_for_prompt(candidates: Sequence[Mapping[str, Any]]) -> 
                 "evidence_block_id": candidate.get("evidence_block_id", ""),
                 "type": candidate.get("type", ""),
                 "page": candidate.get("page", ""),
-                "projection_text": _compact_inline(
-                    candidate.get("projection_text", ""),
-                    SELECTOR_PROJECTION_TEXT_LIMIT,
-                ),
+                "projection_text": str(candidate.get("projection_text", "") or ""),
                 "linked_hyperedge_ids": _string_list(
                     candidate.get("linked_hyperedge_ids", [])
                 ),
@@ -416,10 +407,9 @@ def _normalize_evidence_selection(
                     "evidence_block_id": evidence_id,
                     "projection_query": projection_query,
                     "linked_hyperedge_ids": linked_hyperedge_ids,
-                    "selection_note": _compact_inline(
-                        raw.get("selection_note") or raw.get("note") or raw.get("reason") or "",
-                        500,
-                    ),
+                    "selection_note": str(
+                        raw.get("selection_note") or raw.get("note") or raw.get("reason") or ""
+                    ).strip(),
                 }
             )
     if invalid:
@@ -463,7 +453,7 @@ def _inspection_requests(selection: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _normalize_selection_notes(raw: Any) -> dict[str, str]:
     if isinstance(raw, Mapping):
         return {
-            str(key).strip(): _compact_inline(value, 400)
+            str(key).strip(): str(value or "").strip()
             for key, value in raw.items()
             if str(key).strip()
         }
@@ -475,7 +465,7 @@ def _normalize_selection_notes(raw: Any) -> dict[str, str]:
             evidence_id = str(item.get("evidence_block_id") or item.get("id") or "").strip()
             note = str(item.get("note") or item.get("reason") or "").strip()
             if evidence_id:
-                notes[evidence_id] = _compact_inline(note, 400)
+                notes[evidence_id] = note
         return notes
     return {}
 
@@ -906,10 +896,10 @@ def _synthesize_final_answer(
             _build_retrieved_knowledge_context(state),
             "",
             "---Evidence selector result---",
-            _json_preview(state.get("evidence_selection", {}), limit=5000),
+            _json_preview(state.get("evidence_selection", {})),
             "",
             "---Query-conditioned inspected evidence semantic projections---",
-            _json_preview(_inspected_evidence_interpretations(state), limit=10000),
+            _json_preview(_inspected_evidence_interpretations(state)),
             "",
             "---Instructions---",
             *instructions,
@@ -937,7 +927,7 @@ def _build_retrieved_knowledge_context(state: Mapping[str, Any]) -> str:
                 index,
                 node.get("name", ""),
                 node.get("entity_type", node.get("type", "")),
-                _compact_inline(node.get("description", ""), 700),
+                str(node.get("description", "") or ""),
             ]
         )
     relationships_rows: list[list[Any]] = [["id", "hyperedge", "related_entities"]]
@@ -950,7 +940,7 @@ def _build_retrieved_knowledge_context(state: Mapping[str, Any]) -> str:
         relationships_rows.append(
             [
                 index,
-                _compact_inline(edge.get("description", ""), 900),
+                str(edge.get("description", "") or ""),
                 related_entities,
             ]
         )
@@ -964,7 +954,7 @@ def _build_retrieved_knowledge_context(state: Mapping[str, Any]) -> str:
                 block.get("evidence_block_id", ""),
                 block.get("type", ""),
                 block.get("page", ""),
-                _compact_inline(block.get("projection_text", ""), 900),
+                str(block.get("projection_text", "") or ""),
             ]
         )
     return "\n".join(
@@ -1133,10 +1123,10 @@ def _build_crop_prompt(
             projection_query,
             "",
             "---Linked hyperedges---",
-            _json_preview(linked_hyperedges, limit=5000),
+            _json_preview(linked_hyperedges),
             "",
             "---Evidence block metadata---",
-            _json_preview(evidence_blocks, limit=5000),
+            _json_preview(evidence_blocks),
             "",
             "---Instructions---",
             "Inspect each attached crop from the evidence inspection query perspective.",
@@ -1176,7 +1166,7 @@ def _normalize_crop_interpretation(
             "semantic_projection": semantic_projection if relevant else None,
             "answer": _nullable_text(raw.get("answer")) if relevant else None,
             "support": _nullable_text(raw.get("support")) if relevant else None,
-            "note": _compact_inline(raw.get("note", ""), LOG_TEXT_LIMIT),
+            "note": str(raw.get("note", "") or "").strip(),
         }
     items: list[dict[str, Any]] = []
     for evidence_id in candidate_ids:
@@ -1575,11 +1565,8 @@ def _unique_dicts(values: Sequence[Any], *, key: str) -> list[dict[str, Any]]:
     return output
 
 
-def _json_preview(value: Any, *, limit: int | None) -> str:
-    text = json.dumps(value, ensure_ascii=False, indent=2)
-    if limit is None or len(text) <= limit:
-        return text
-    return text[: limit - 3].rstrip() + "..."
+def _json_preview(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2)
 
 
 def _emit(
