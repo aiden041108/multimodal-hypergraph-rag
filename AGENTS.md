@@ -4,14 +4,46 @@ This repository is a research prototype for HyperGraph-Evidence RAG over
 technical PDFs. The code is optimized for method development, harnessing, and
 debuggable evaluation rather than product deployment.
 
+## Core Idea
+
+HyperGraph-Evidence RAG studies a specific failure mode in multimodal RAG:
+technical PDFs contain figures, tables, formulas, code, diagrams, and layout
+regions whose meaning is not fully preserved when they are flattened into
+ordinary text chunks, fixed VLM captions, or OCR-like linearizations. Those
+textual projections can help retrieval, but they also make an early semantic
+commitment about what the artifact means. A later query may need a different
+reading of the same artifact.
+
+The central philosophy is:
+
+> Index by relational structure; interpret native evidence at query time.
+
+The project therefore separates routing from interpretation. The Relational
+HyperGraph provides a reusable text-derived scaffold of entities and n-ary
+relations. Grounded Evidence Blocks preserve native crop-level artifacts. VLM
+descriptions of figures, tables, formulas, code, and other visual regions are
+treated as relational projections: cheap routing metadata that says which
+entities and relations a crop can support, not as final answers.
+
+At query time, generation should first use the relational graph to find the
+right semantic neighborhood. It should inspect native crops only when a linked
+visual or structural artifact can plausibly answer the current semantic query.
+This is the research bet: preserve source artifacts in their native form, delay
+interpretation until the user's question is known, and use the graph to keep
+that delayed interpretation targeted and debuggable.
+
+This is not a generic PDF QA product, a captioning pipeline, or a system that
+tries to convert every visual artifact into a single stable text answer during
+indexing. It is an experiment in whether a dual representation can preserve
+more answerability than text-only, caption-only, projection-only, or chunk-only
+RAG baselines.
+
 ## Research Intent
 
 The paper frames this project as an experiment in preserving representational
-richness in multimodal RAG. The core claim is that visual, tabular, diagrammatic,
-and layout-based document regions lose query-time interpretability when they are
-collapsed into fixed VLM captions or linearized text. HyperGraph-Evidence RAG is
-designed to test a different principle: **index by relational structure,
-interpret at query time**.
+richness in multimodal RAG. The research goal is to test whether a dual
+structure can retain more of a source artifact's query-time answerability than
+systems that collapse the artifact into text before retrieval.
 
 The system separates two roles:
 
@@ -22,16 +54,18 @@ The system separates two roles:
   formulas, code, and other structural artifacts, linked into the graph through
   relational projection hyperedges.
 
-The experiments are meant to validate whether this dual structure preserves
-more of a source artifact's answerability than text-only or projection-only
-approaches. RQ1 specifically checks whether deferring interpretation to query
-time lets one visual/table/diagram source support more distinct reasoning paths.
-Later RQs test evidence-graph linking quality, retrieval quality, dual-structure
-retrieval against graph-only/evidence-only/chunk baselines, answer grounding,
-and cost-quality tradeoffs. When changing code, preserve this experimental
-intent: relational projection should route to evidence by naming the entities
-and relation a crop supports, while generation should inspect native crops only
-when that relation can plausibly answer the current semantic query.
+RQ1 specifically checks whether deferring interpretation to query time lets one
+visual, table, or diagram source support more distinct reasoning paths. Later
+RQs test evidence-graph linking quality, retrieval quality, dual-structure
+retrieval against graph-only, evidence-only, and chunk baselines, answer
+grounding, and cost-quality tradeoffs.
+
+When changing code, preserve this experimental intent: relational projection
+should route to evidence by naming the entities and relation a crop supports,
+while generation should inspect native crops only when that relation can
+plausibly answer the current semantic query. Do not add shortcuts that replace
+native crop inspection with cached captions, generic summaries, or fallback
+answers that hide missing evidence.
 
 ## Project Shape
 
