@@ -899,12 +899,24 @@ def _synthesize_final_answer(
             "Return only the direct answer.",
             "If retrieved knowledge and inspected evidence do not support the answer, return exactly: unknown",
         ]
+        marker_context: list[str] = []
     else:
         system_prompt = FINAL_SYNTHESIS_SYSTEM_PROMPT
         instructions = [
             "Write a concise answer grounded in the retrieved HyperGraphRAG knowledge.",
             "Use inspected native evidence findings first when they are available.",
+            (
+                "When relevant inspected crop evidence supports the answer, introduce "
+                "the visual/statistical/table/formula source, put its exact "
+                "[SHOW_CROP:<evidence_block_id>] marker on its own line, then explain "
+                "the visible detail and inference."
+            ),
             "If the retrieved knowledge is insufficient, say what source path was missing.",
+        ]
+        marker_context = [
+            "",
+            "---Available inline crop markers for UI rendering---",
+            _build_inline_crop_marker_context(state),
         ]
     prompt = "\n".join(
         [
@@ -919,6 +931,7 @@ def _synthesize_final_answer(
             "",
             "---Query-conditioned inspected evidence semantic projections---",
             _json_preview(_inspected_evidence_interpretations(state)),
+            *marker_context,
             "",
             "---Instructions---",
             *instructions,
@@ -929,6 +942,29 @@ def _synthesize_final_answer(
         stage="generate_final_synthesis",
         context={"question": question},
     ).strip()
+
+
+def _build_inline_crop_marker_context(state: Mapping[str, Any]) -> str:
+    interpretations = _inspected_evidence_interpretations(state)
+    rows: list[list[Any]] = [
+        ["evidence_block_id", "marker", "relevant", "answer", "support"]
+    ]
+    for item in interpretations:
+        evidence_id = str(item.get("evidence_block_id") or "").strip()
+        if not evidence_id:
+            continue
+        rows.append(
+            [
+                evidence_id,
+                f"[SHOW_CROP:{evidence_id}]",
+                bool(item.get("relevant")),
+                _compact_inline(item.get("answer"), 160),
+                _compact_inline(item.get("support"), 260),
+            ]
+        )
+    if len(rows) == 1:
+        return "No inspected crop markers are available."
+    return "\n".join(["```csv", _csv_rows(rows), "```"])
 
 
 def _build_retrieved_knowledge_context(state: Mapping[str, Any]) -> str:

@@ -74,11 +74,15 @@ what the examination found does not.
    this crop contains information about, covering all present without omission.
    Preserve exact readable textual identifiers, including labels with embedded
    numbers, because they are needed for retrieval.
-2. Use IMAGE 2 to identify why the author includes this crop in the document's
-   argument or explanation. Describe the logical relationship: what claim,
-   concept, or step the author is making, and how this image serves that purpose
-   in context: as evidence, illustration, elaboration, contrast, or otherwise.
-   Do not simply label the role; explain the reasoning chain.
+2. Use IMAGE 2 only as full-page context to determine how IMAGE 1 functions in
+   the document. Identify any visible reference name or caption for the crop
+   when supported by the page context, such as "Figure 1", "Table 2", or a
+   section-local label; do not invent one if it is not visible. Explain why the
+   author includes the crop: what claim, concept, step, or comparison is being
+   developed, and how IMAGE 1 serves that purpose in context - as evidence,
+   illustration, elaboration, contrast, procedural detail, or another role. Do
+   not merely assign a role label; explain the reasoning chain from the
+   surrounding page context to the crop's document-level purpose.
 3. Synthesize the direct crop analysis and page context into the projection
    below. Refer to the same-page hyperedges and the union of their node sets,
    then select only the related node IDs for entity_ids and node_ids.
