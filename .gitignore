@@ -69,6 +69,8 @@ data/qa/
 experiments/runs/
 experiments/cache/
 citations/
+.codex-autoresearch/
+autoresearch-results/
 
 # Temporary files
 tmp/
