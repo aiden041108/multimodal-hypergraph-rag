@@ -5,7 +5,23 @@ technical PDFs.
 
 ## Environment Setup
 
-Use Python 3.10+.
+### 1. Virtual Environment Setting
+
+Use Python 3.10+ and install the project dependencies from
+`requirements.txt`.
+
+The runtime dependencies are intentionally small and are listed in
+`requirements.txt`:
+
+- `docling` for document layout analysis during parsing.
+- `PyMuPDF` for PDF text extraction, page rendering, and crop rendering.
+- `openai` for chat completions and `text-embedding-3-small` embeddings.
+- `nano-vectordb` for the local vector stores used by retrieval.
+- `numpy` for embedding vector handling.
+
+The UI under `ui/` uses only the Python standard library plus the project
+modules above. `torch` is not a direct requirement; if installed, parsing can
+use CUDA through Docling, otherwise it falls back to CPU.
 
 With `venv`:
 
@@ -24,47 +40,38 @@ conda activate mhgrag
 python -m pip install -r requirements.txt
 ```
 
-## Runtime Configuration
-
-Select the provider explicitly:
+If you already use the local `mhgrag` conda environment:
 
 ```bash
-# TRUE  -> use the OpenAI API directly.
-# FALSE -> use the temporary LiteLLM proxy.
-LOCAL_LLM=TRUE
+conda activate mhgrag
+python -m pip install -r requirements.txt
 ```
 
-For direct OpenAI:
+### 2. .env Setting
+
+Create a local `.env` from the example:
+
+```bash
+cp .env.example .env
+```
+
+Set the API key and stage model variables:
 
 ```bash
 OPENAI_API_KEY=...
-OPENAI_BASE_URL=
-```
-
-For the temporary LiteLLM proxy, set `LOCAL_LLM=FALSE` and provide:
-
-```bash
-LOCAL_LLM=FALSE
-LITELLM_API_KEY=...
-LITELLM_BASE_URL=http://your-litellm-proxy:4000/
-LITELLM_MODEL=openai/gpt-5.4
-```
-
-The LiteLLM block is temporary for local cost control. Before publishing, remove
-the LiteLLM branch and use direct OpenAI only.
-
-Stage-specific model variables are optional. In LiteLLM mode, `LITELLM_MODEL`
-takes precedence when set:
-
-```bash
 HYPERGRAPH_LLM_MODEL=gpt-4o
 EVIDENCE_VLM_MODEL=gpt-4o
 GENERATION_LLM_MODEL=gpt-4o
+EVALUATION_MODEL=gpt-4o
 ```
 
-The embedding model is fixed in code as `text-embedding-3-small`.
+`OPENAI_API_KEY` is required before building VDBs or running
+retrieval/generation over a VDB.
 
-## Stage Model Variables
+RQ1 evaluation also accepts `REFERENCE_MODEL` when you want the direct-answer
+reference model to differ from the judge model.
+
+The embedding model is fixed in code as `text-embedding-3-small`.
 
 `HYPERGRAPH_LLM_MODEL` is used for text-derived Relational HyperGraph
 construction.

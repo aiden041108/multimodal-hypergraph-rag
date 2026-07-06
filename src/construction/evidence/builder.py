@@ -208,6 +208,9 @@ def _process_page(
         if dla_label not in EVIDENCE_TYPES:
             continue
 
+        if not _is_top_level_artifact_source(source_ref):
+            continue
+
         crop_path = _resolve_crop_path(page_dir, crop.get("path", ""))
         if crop_path is None:
             report.warning(
@@ -527,6 +530,13 @@ def _resolve_crop_path(page_dir: Path, raw_path: str) -> Optional[Path]:
     if path.is_absolute():
         return path
     return page_dir / "crops" / path.name
+
+
+def _is_top_level_artifact_source(source_ref: str) -> bool:
+    return re.fullmatch(
+        r"dla\.(texts|tables|pictures)\[\d+\]\.prov\[\d+\]",
+        source_ref,
+    ) is not None
 
 
 def _read_json(path: Path) -> dict[str, Any]:

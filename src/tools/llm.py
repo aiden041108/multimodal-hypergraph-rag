@@ -9,8 +9,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from src.tools.config import local_llm_enabled
-
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_SECONDS = 2.0
 CONTENT_PREVIEW_CHARS = 600
@@ -35,9 +33,6 @@ class LLMCallError(Exception):
             error_type = self.attempts[-1].get("error_type")
             if error_type:
                 detail = f" last_error_type={error_type}"
-            error = str(self.attempts[-1].get("error", ""))
-            if error.startswith("LOCAL_LLM=FALSE requires LiteLLM configuration"):
-                detail = f"{detail} last_error={error}"
         return f"{self.message} stage={self.stage} item={item}{detail}"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -146,16 +141,12 @@ def _completion_content(request: Dict[str, Any]) -> tuple[Any, float]:
     """Call OpenAI chat completions and return (content, elapsed_seconds)."""
     from openai import OpenAI
 
-    api_key, base_url = _client_settings(
-        api_key=request.pop("api_key", None),
-        base_url=request.pop("base_url", None),
-    )
-    model = _openai_model_name(request.pop("model"), base_url=base_url)
+    api_key = _client_api_key(api_key=request.pop("api_key", None))
+    model = _openai_model_name(request.pop("model"))
 
     client_kwargs: Dict[str, Any] = {}
     if api_key:
         client_kwargs["api_key"] = api_key
-    client_kwargs["base_url"] = base_url
     client = OpenAI(**client_kwargs)
 
     started_at = time.monotonic()
@@ -167,34 +158,9 @@ def _completion_content(request: Dict[str, Any]) -> tuple[Any, float]:
     return content, elapsed
 
 
-def _client_settings(
-    *,
-    api_key: Any = None,
-    base_url: Any = None,
-) -> tuple[str | None, str]:
-    """Return OpenAI-compatible client settings for the selected provider."""
-    if local_llm_enabled():
-        # TODO(publish): keep only this direct OpenAI branch.
-        return (
-            str(api_key) if api_key else _env("OPENAI_API_KEY"),
-            str(base_url)
-            if base_url
-            else _env("OPENAI_BASE_URL") or "https://api.openai.com/v1",
-        )
-
-    litellm_api_key = str(api_key) if api_key else _env("LITELLM_API_KEY")
-    litellm_base_url = str(base_url) if base_url else _env("LITELLM_BASE_URL")
-    missing = []
-    if not litellm_api_key:
-        missing.append("LITELLM_API_KEY")
-    if not litellm_base_url:
-        missing.append("LITELLM_BASE_URL")
-    if missing:
-        joined = ", ".join(missing)
-        raise RuntimeError(
-            f"LOCAL_LLM=FALSE requires LiteLLM configuration: {joined}."
-        )
-    return litellm_api_key, litellm_base_url
+def _client_api_key(*, api_key: Any = None) -> str | None:
+    """Return the OpenAI API key."""
+    return str(api_key) if api_key else _env("OPENAI_API_KEY")
 
 
 def _env(name: str) -> str | None:
@@ -204,20 +170,14 @@ def _env(name: str) -> str | None:
     return value.strip()
 
 
-def _openai_model_name(model: Any, *, base_url: str | None = None) -> str:
-    """Normalize direct OpenAI model names while preserving proxy route names."""
+def _openai_model_name(model: Any) -> str:
+    """Normalize model names for direct OpenAI calls."""
     value = str(model or "").strip()
     if not value:
         raise ValueError("OpenAI model is required.")
-    if value.startswith("openai/") and _uses_direct_openai(base_url):
+    if value.startswith("openai/"):
         return value.split("/", 1)[1]
     return value
-
-
-def _uses_direct_openai(base_url: str | None) -> bool:
-    if not base_url:
-        return True
-    return "api.openai.com" in base_url
 
 
 # ---------------------------------------------------------------------------

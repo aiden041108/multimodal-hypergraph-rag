@@ -226,11 +226,10 @@ class NanoVectorStore:
         from openai import OpenAI
 
         if self._openai_client is None:
-            api_key, base_url = _client_settings()
+            api_key = _client_api_key()
             kwargs: Dict[str, Any] = {}
             if api_key:
                 kwargs["api_key"] = api_key
-            kwargs["base_url"] = base_url
             self._openai_client = OpenAI(**kwargs)
 
         response = self._openai_client.embeddings.create(
@@ -351,9 +350,9 @@ def _env(name: str) -> str | None:
     return value.strip()
 
 
-def _client_settings() -> tuple[str | None, str]:
-    """Embedding calls always use direct OpenAI, independent of LOCAL_LLM."""
-    return _env("OPENAI_API_KEY"), _env("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+def _client_api_key() -> str | None:
+    """Return the OpenAI API key for embedding calls."""
+    return _env("OPENAI_API_KEY")
 
 
 def _entity_embedding_text(node: Mapping[str, Any]) -> str:

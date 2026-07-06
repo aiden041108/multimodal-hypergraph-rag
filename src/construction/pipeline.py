@@ -90,7 +90,7 @@ def main() -> None:
     pipeline_run = _make_pipeline_run(input_dir, pdf_files)
 
     from src.construction.vdb import EMBEDDING_MODEL
-    from src.tools.config import evidence_vlm_model, hypergraph_llm_model, provider_name
+    from src.tools.config import evidence_vlm_model, hypergraph_llm_model
 
     hypergraph_model = hypergraph_llm_model()
     evidence_model = evidence_vlm_model()
@@ -102,7 +102,6 @@ def main() -> None:
     print(f"  Input dir:      {input_dir}")
     print(f"  PDFs found:     {len(pdf_files)}")
     print(f"  Corpus ID:      {pipeline_run.corpus_id}")
-    print(f"  LLM Provider:   {provider_name()} (LOCAL_LLM)")
     print(f"  HyperGraph LLM: {hypergraph_model}")
     print(f"  Evidence/VLM:   {evidence_model}")
     print(f"  Embedding:      {EMBEDDING_MODEL} (fixed)")
