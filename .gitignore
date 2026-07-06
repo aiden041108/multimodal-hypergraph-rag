@@ -71,6 +71,8 @@ experiments/cache/
 citations/
 .codex-autoresearch/
 autoresearch-results/
+.pytest_cache
+.ruff_cache
 
 # Temporary files
 tmp/
@@ -94,3 +96,8 @@ temp/
 # For Summary of current work
 md/
 paper/
+
+
+# Harness
+AGENTS.md
+docs/
