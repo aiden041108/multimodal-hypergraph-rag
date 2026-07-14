@@ -1,0 +1,20 @@
+{"question": "In the benchmark table comparing NVIDIA Blackwell NVL72 with nearest alternatives, which benchmark has the longest Blackwell training time, and what time is shown?", "answer": "FLUX.1, 17.1 mins", "source_page_number": 2}
+{"question": "For the benchmarks with nearest alternative submissions, rank them by absolute time gap from largest to smallest, including each gap.", "answer": "FLUX.1, 57.34 mins; Llama 3.1 8B, 54.17 mins; Llama 2 70B LoRA, 7.87 mins", "source_page_number": 2}
+{"question": "Among rows with nearest alternative submissions, which benchmark has the largest alternative-to-Blackwell time ratio?", "answer": "Llama 2 70B LoRA, about 20.7x", "source_page_number": 2}
+{"question": "Which benchmarks have nearest alternative submissions instead of 'No submission'?", "answer": "Llama 2 70B LoRA; Llama 3.1 8B; FLUX.1", "source_page_number": 2}
+{"question": "In the MLPerf benchmark table, which benchmarks are marked with the green New badge?", "answer": "DeepSeek-v3 671B; GPT-OSS 20B", "source_page_number": 2}
+{"question": "Among the green New-badged benchmarks, which has the faster Blackwell time?", "answer": "DeepSeek-v3 671B, 2.02 mins", "source_page_number": 2}
+{"question": "Among rows with no nearest alternative, which benchmark has the smallest Blackwell time?", "answer": "DLRM-dcnv2, 0.67 mins", "source_page_number": 2}
+{"question": "What is the difference between the GPT-OSS 20B and Llama 3.1 405B Blackwell times?", "answer": "0.36 mins", "source_page_number": 2}
+{"question": "Which benchmark is immediately above FLUX.1 in the table?", "answer": "Llama 3.1 8B", "source_page_number": 2}
+{"question": "Which benchmark row appears directly below GPT-OSS 20B?", "answer": "Llama 3.1 405B", "source_page_number": 2}
+{"question": "Order the green GB300 speedup bars from lowest to highest, including the value for each workload.", "answer": "GPT-OSS 20B, 1.3x; Llama 3.1 405B, 1.5x; DeepSeek V3, 1.6x", "source_page_number": 3}
+{"question": "Which workload uses GB200 v5.1 for the gray baseline bar, and what GPU count is shown under it?", "answer": "Llama 3.1 405B, 512 GPUs", "source_page_number": 3}
+{"question": "What GPU count is labeled for each workload on the x-axis?", "answer": "GPT-OSS 20B, 8 GPUs; Llama 3.1 405B, 512 GPUs; DeepSeek V3, 512 GPUs", "source_page_number": 3}
+{"question": "Which workloads compare GB300 v6.0 against GB200 v6.0?", "answer": "GPT-OSS 20B and DeepSeek V3", "source_page_number": 3}
+{"question": "What GPU count is plotted for each MLPerf Training round in the scale-over-time chart?", "answer": "v5.0: 2,496 GPUs; v5.1: 5,120 GPUs; v6.0: 8,192 GPUs", "source_page_number": 4}
+{"question": "What are the absolute increases between consecutive plotted rounds, and which interval is larger?", "answer": "v5.0 to v5.1: 2,624 GPUs; v5.1 to v6.0: 3,072 GPUs; larger interval: v5.1 to v6.0", "source_page_number": 4}
+{"question": "What multiplier annotation is drawn beside the dashed v6.0 marker?", "answer": "3x", "source_page_number": 4}
+{"question": "Which date label appears under each plotted round?", "answer": "v5.0: June 2025; v5.1: Nov 2025; v6.0: June 2026", "source_page_number": 4}
+{"question": "In the largest-scale NVIDIA Blackwell submission graphic, which side contains each major panel?", "answer": "Left: partner time cards; right: scale-over-time line chart", "source_page_number": 4}
+{"question": "Which partner card has the lower training time, and what is the difference to the other card?", "answer": "CoreWeave, DeepSeek-v3 671B, 2.02 mins; difference 5.05 mins", "source_page_number": 4}

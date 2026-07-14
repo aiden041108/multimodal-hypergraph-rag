@@ -1,0 +1,20 @@
+{"question": "In the page 2 four-panel market chart, what are the four panel titles and where is each panel placed?", "answer": "Top-left: SPX; top-right: USD; bottom-left: US 10Y Yield; bottom-right: Gold", "source_page_number": 2}
+{"question": "In the page 2 chart, which panel is the only one with a legend for two series, and what are the legend labels?", "answer": "The SPX panel; BTC and SPX", "source_page_number": 2}
+{"question": "In the page 2 SPX panel, which line reaches the highest BTC-axis level near 98,000 during mid-January?", "answer": "BTC, the orange line", "source_page_number": 2}
+{"question": "In the page 2 SPX panel, which series shows the sharp cyan drop to its lowest point around late January?", "answer": "SPX, the cyan line", "source_page_number": 2}
+{"question": "Which page 2 panel has the right-side y-axis labeled from 95.5 to 99.5?", "answer": "USD", "source_page_number": 2}
+{"question": "Which page 2 panel uses a y-axis running from 4.10 to about 4.30?", "answer": "US 10Y Yield", "source_page_number": 2}
+{"question": "Which page 2 panel climbs to a late-January peak above 5,300 before dropping sharply at month-end?", "answer": "Gold", "source_page_number": 2}
+{"question": "Between the USD and Gold panels on page 2, which line rebounds from a late-January low while the other falls sharply from a late-January peak?", "answer": "USD rebounds from a late-January low; Gold falls sharply from a late-January peak", "source_page_number": 2}
+{"question": "What is the title of the page 3 correlation chart?", "answer": "SPX-BTC 30 day correlation of returns", "source_page_number": 3}
+{"question": "What numeric range is shown on the y-axis of the page 3 correlation chart?", "answer": "0.00 to 1.00", "source_page_number": 3}
+{"question": "Around which labeled month does the page 3 correlation chart reach its highest peak?", "answer": "Around November 2025", "source_page_number": 3}
+{"question": "What is the approximate highest value reached by the page 3 SPX-BTC correlation line?", "answer": "About 0.68", "source_page_number": 3}
+{"question": "At the start of January 2026 on page 3, is the SPX-BTC 30-day correlation above or below +0.5, and roughly where is it?", "answer": "Below +0.5, roughly around 0.4", "source_page_number": 3}
+{"question": "Which labeled x-axis tick appears immediately before '01 Jan 2026' on the page 3 chart?", "answer": "01 Nov 2025", "source_page_number": 3}
+{"question": "In the page 3 chart, does the orange correlation line ever fall below zero?", "answer": "No, it stays above zero throughout", "source_page_number": 3}
+{"question": "In the page 4 Otos Crypto Fund Benchmarks table, which Jan. 2026 categories are positive and what are their values?", "answer": "Market Neutral Funds: 1.63%; BTC+ Funds: 4.14%; ETH+ Funds: 2.44%", "source_page_number": 4}
+{"question": "In the page 4 table, which row has the worst 6mth performance and what value is shown?", "answer": "SMAs, -37.68%", "source_page_number": 4}
+{"question": "In the page 4 table, which row has the highest 12mth performance and what value is shown?", "answer": "Market Neutral Funds, 9.98%", "source_page_number": 4}
+{"question": "In the page 4 table, between Fundamental Funds and Quantitative Funds, which has the worse 3mth performance and what are the two values?", "answer": "Fundamental Funds is worse: -21.95% versus Quantitative Funds at -12.37%", "source_page_number": 4}
+{"question": "In the page 4 table's emerging-fund rows, which row is positive over 12mth and what value is shown?", "answer": "Emerging Market Neutral Funds, 9.70%", "source_page_number": 4}

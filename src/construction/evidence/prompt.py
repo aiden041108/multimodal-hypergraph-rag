@@ -5,104 +5,39 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 SYSTEM_PROMPT = """\
-You write Retrieval-Friendly Projections for crop-level evidence blocks in a
-HyperGraph-Evidence RAG system.
+You write one concise retrieval sentence for a visual crop.
 
-A projection is a routing description, not a final answer, OCR transcript, or
-data interpretation. It helps retrieval decide whether this native crop should
-be inspected later.
+IMAGE 1 is the sole source of specific content. Name each central entity group
+with the most specific category visually supported by the crop, then state its
+layout and connections; group repeated members instead of enumerating them and
+do not infer findings. IMAGE 2 may determine only the crop's
+abstract function in the document and may supply no entity, label, value, fact,
+or relationship. Apply the function to an entity group or relationship already
+named in the observation; never return a bare function word.
 
-IMAGE 1 is the crop to describe. IMAGE 2 is the full page, used only as a lens
-to determine IMAGE 1's role — never as a second source of content. Treat
-IMAGE 1 as a hard visual boundary: everything you write must be about IMAGE 1.
-IMAGE 2 may tell you why IMAGE 1 exists on the page, but nothing visible only
-in IMAGE 2 — other figures, tables, captions, or body text — may be described,
-summarized, or restated. If explaining IMAGE 1's role would require describing
-what else is on the page, compress that into an abstract purpose statement
-instead (e.g. "supports the surrounding argument about X") rather than
-narrating IMAGE 2's content.
-
-Before writing, decide whether IMAGE 1 is a complete artifact or a local
-fragment of one. If it is a fragment, describe only the visible fragment and
-its role within the larger artifact — never summarize the larger artifact as
-if it were inside IMAGE 1.
-
-Do not interpret formulas, chart values, or table cells, and do not transcribe
-exact numeric values unless they are structural labels or necessary
-identifiers. State what kind of information a value represents; never the
-value itself.
-
-Textual identifiers are not numeric values. Preserve readable names and labels
-exactly — model names, algorithm names, dataset names, benchmark names,
-platform names, row/column/axis/legend labels — including any numbers embedded
-in them (e.g. "Llama 2 70B"). Never generalize a specific label into a vague
-phrase like "various AI models" or "three methods". If a label is only
-partially legible or uncertain, say it is illegible rather than guessing.
-
-In the output description text, never write the literal labels "IMAGE 1" or
-"IMAGE 2". Refer to the crop itself as "this evidence" and to the page only
-in the abstract terms allowed above (e.g. "the surrounding page", "this
-section"). "IMAGE 1" / "IMAGE 2" are your internal reference labels for
-reasoning, not words that belong in the output.
+Write: <crop observation>; it serves as <abstract function of that observation>.
+Do not mention "IMAGE 1" or "IMAGE 2".
 """
 
 
 PROMPT_TEMPLATE = """\
 -Goal-
-Write a retrieval-friendly projection whose entire subject is IMAGE 1.
-"Exhaustive" means exhaustive over what is visible inside IMAGE 1 — not over
-the surrounding page or parent artifact.
+Describe the crop's central entities and layout, then its abstract document role.
 
-Report what is being examined and how it is organized. Never report what the
-examination found (outcomes, measurements, results, rankings).
+-Steps-
+1. Inspect IMAGE 1 and describe its central entity groups and their arrangement
+   or connections. Use the most specific crop-verifiable category for each group,
+   while grouping repeated members instead of listing them.
+2. Use IMAGE 2 only to choose an abstract function such as illustration,
+   comparison, summary, reference, or structural overview, applied to something
+   already named in the crop observation.
+3. Write one concise English sentence with two clauses separated by a semicolon:
+   crop observation; abstract role of the observed group or relationship. The
+   role introduces no new specific content.
+4. Select entity_ids and node_ids only from the union below. Select only nodes
+   visible in IMAGE 1 or strictly needed to identify its role.
 
--Step-
-STEP 1 — Direct crop content (IMAGE 1 only)
-List only what is visibly present in IMAGE 1:
-  - readable text, exactly as shown
-  - visible objects, marks, symbols, connectors, or layout structure
-  - each element's visible local role (title, label, key, entry, value, axis,
-    caption, code line, formula part, visual component)
-Do not import labels, entries, entities, relationships, comparisons, or marks
-from IMAGE 2, even if they are logically part of the same table, chart, or
-figure. If a relationship isn't visible inside IMAGE 1, don't describe one. If
-IMAGE 1 is a fragment, it does not "list", "compare", "rank", or "include"
-multiple items unless those items are directly visible inside IMAGE 1 itself.
-
-STEP 2 — Page-level role (IMAGE 2 as context only)
-Use IMAGE 2 only to (a) identify the parent artifact or local label IMAGE 1
-belongs to, and (b) state, in the abstract, why this crop is included on the
-page. Do not describe, summarize, or restate anything from IMAGE 2 beyond
-this — no other figures, no other table content, no body-text passages.
-If the reason requires referencing surrounding content, name the general
-subject only (e.g. "the section's argument about consolidation") without
-detailing what that content contains.
-
-STEP 3 — Synthesis
-Write one short natural-language description with this evidence as its sole
-subject. Do not write "IMAGE 1" or "IMAGE 2" anywhere in the description —
-use "this evidence" for the crop and an abstract phrase for the page:
-"This evidence contains [visible content]. In context, it serves as [narrow
-role] within [parent artifact/local context]."
-
-CONTAINMENT CHECK before output:
-Every noun phrase, quoted string, entity name, metric name, count, comparison,
-or relationship in the description must be either:
-  - directly visible in IMAGE 1, or
-  - a parent artifact/local context name, or an abstract purpose statement,
-    needed only to explain IMAGE 1's role.
-Anything describing IMAGE 2's own content — a fact, label, value, or claim
-that lives elsewhere on the page rather than inside IMAGE 1 — fails this check
-and must be deleted. Also confirm the description contains no literal
-"IMAGE 1" / "IMAGE 2" text. A narrow projection is correct; a complete-looking
-summary of the page is not.
-
-Then select node_ids/entity_ids restricted to the same-page hyperedges'
-node-set union. For fragments, select only nodes directly visible in IMAGE 1
-or strictly needed to identify the parent artifact/role — not nodes that are
-merely visible elsewhere on the page.
-
--Same-Page Hypergraph Context-
+-Context-
 same-page hyperedges:
 {candidate_edges}
 
@@ -113,22 +48,10 @@ union nodes from those hyperedges:
 Text: {input_text}
 
 -Output-
-Respond as JSON:
-{{
-  "skip": false,
-  "hyperedges": [
-    {{
-      "description": "Clean English retrieval-friendly projection.",
-      "entity_ids": ["n_000001"],
-      "node_ids": ["n_000001"],
-      "score": 0.85
-    }}
-  ]
-}}
-
-Use only entity IDs from the provided entity list. If the crop is decorative,
-blank, too cropped to interpret, or has no retrievable document role, respond:
-{{"skip": true, "hyperedges": []}}
+Return JSON matching the provided schema with at most one hyperedge. Use only
+IDs from the union nodes above. If the crop is decorative, blank, too cropped
+to interpret, or has no retrievable document role, set skip to true and return
+no hyperedges.
 """
 
 
@@ -171,7 +94,7 @@ def build_visual_evidence_messages(
         },
         {
             "type": "image_url",
-            "image_url": {"url": crop_image_url},
+            "image_url": {"url": crop_image_url, "detail": "high"},
         },
         {
             "type": "text",
@@ -179,7 +102,7 @@ def build_visual_evidence_messages(
         },
         {
             "type": "image_url",
-            "image_url": {"url": page_image_url},
+            "image_url": {"url": page_image_url, "detail": "low"},
         },
     ]
     return [
@@ -202,11 +125,21 @@ def visual_evidence_response_format() -> dict[str, Any]:
                     "skip": {"type": "boolean"},
                     "hyperedges": {
                         "type": "array",
+                        "maxItems": 1,
                         "items": {
                             "type": "object",
                             "additionalProperties": False,
                             "properties": {
-                                "description": {"type": "string"},
+                                "description": {
+                                    "type": "string",
+                                    "description": (
+                                        "One concise sentence with two semicolon-separated "
+                                        "clauses: a group-level IMAGE 1 entity-and-layout "
+                                        "observation; its abstract document function applied "
+                                        "to that observed group or relationship, with no new "
+                                        "specific content."
+                                    ),
+                                },
                                 "entity_ids": {
                                     "type": "array",
                                     "items": {"type": "string"},
@@ -262,13 +195,9 @@ def _format_candidate_nodes(
     for node_id in sorted(edge_node_ids):
         node = node_by_id.get(node_id)
         if node is None:
-            lines.append(f"[{node_id}: description unavailable]")
+            lines.append(f"[{node_id}: type unavailable]")
             continue
-        lines.append(
-            f"[{node_id}: {node.get('name', '')}; "
-            f"type={node.get('entity_type', '')}; "
-            f"description={node.get('description', '')}]"
-        )
+        lines.append(f"[{node_id}: type={node.get('entity_type', '')}]")
     return "\n".join(lines)
 
 
@@ -279,7 +208,7 @@ def _format_candidate_edges(edges: Sequence[Mapping[str, Any]]) -> str:
     for edge in edges:
         node_ids = [str(node_id) for node_id in edge.get("nodes", []) or []]
         lines.append(
-            f"[{edge.get('id', '')}: {edge.get('description', '')}; "
+            f"[{edge.get('id', '')}: "
             f"node ids={', '.join(node_ids) if node_ids else 'none'}]"
         )
     return "\n".join(lines)

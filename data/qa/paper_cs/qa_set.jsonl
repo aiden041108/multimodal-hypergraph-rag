@@ -1,0 +1,20 @@
+{"question": "At iteration k in Algorithm 1, which representations are aggregated to compute a node's neighborhood representation?", "answer": "The (k-1)-th layer representations of its neighbors.", "source_page_number": 4}
+{"question": "In Algorithm 1, what is used as the initial node representation before the first aggregation step?", "answer": "The input node features.", "source_page_number": 4}
+{"question": "In Equation (1), which node pair is encouraged to have a low dot product?", "answer": "The target node u and each negative sample v_n.", "source_page_number": 5}
+{"question": "In Equation (2), which representations are averaged before the linear transformation?", "answer": "The node's own previous-layer representation together with its neighbors' previous-layer representations.", "source_page_number": 5}
+{"question": "In the pooling aggregator defined by Equation (3), what operation aggregates the transformed neighbor representations?", "answer": "Element-wise max pooling.", "source_page_number": 6}
+{"question": "In the LSTM aggregator, how are neighbor representations ordered before being processed?", "answer": "They are given as a random permutation.", "source_page_number": 5}
+{"question": "Before minibatch aggregation begins in Algorithm 2, what is computed first?", "answer": "All required neighborhood samples for the minibatch.", "source_page_number": 12}
+{"question": "When K=2, how many sampled 2-hop neighbors can a target node have in terms of S1 and S2?", "answer": "S1 x S2 sampled 2-hop neighbors.", "source_page_number": 13}
+{"question": "In Table 1's supervised columns, which GraphSAGE variant is best on two of the three datasets?", "answer": "GraphSAGE-LSTM.", "source_page_number": 7}
+{"question": "In Table 1's % gain over features row, which dataset shows the greatest supervised improvement?", "answer": "Reddit.", "source_page_number": 7}
+{"question": "In Table 1, for which benchmark are DeepWalk and DeepWalk + features not reported, while all GraphSAGE variants are evaluated?", "answer": "PPI.", "source_page_number": 7}
+{"question": "Across the six evaluation settings in Table 1, which GraphSAGE variant is never the best-performing GraphSAGE method?", "answer": "GraphSAGE-mean.", "source_page_number": 7}
+{"question": "Which method has the slowest inference time on the Reddit test set in Figure 2A?", "answer": "DeepWalk.", "source_page_number": 7}
+{"question": "According to Figure 2B, what happens to runtime and Micro F1 as the neighborhood sample size increases?", "answer": "Runtime increases, while Micro F1 quickly plateaus.", "source_page_number": 7}
+{"question": "According to Figure 3, which GraphSAGE variant is most robust to increasing feature noise?", "answer": "GraphSAGE-pool.", "source_page_number": 19}
+{"question": "Why does GraphSAGE sample a fixed-size set of neighbors instead of using full neighborhoods?", "answer": "To keep each batch's memory and runtime fixed and predictable.", "source_page_number": 5}
+{"question": "According to the GraphSAGE framework, how are embeddings generated for entirely unseen nodes at inference time?", "answer": "By applying learned aggregation functions to the unseen node's local neighborhood features.", "source_page_number": 2}
+{"question": "In unsupervised GraphSAGE, what parameters are tuned instead of training a unique embedding for each node?", "answer": "The weight matrices and aggregator-function parameters.", "source_page_number": 5}
+{"question": "Why cannot DeepWalk be directly applied in the multi-graph PPI setting?", "answer": "Because embedding spaces learned on different graphs can be arbitrarily rotated with respect to each other.", "source_page_number": 6}
+{"question": "How is the concatenation in Algorithm 1 characterized between different search depths or layers?", "answer": "It is described as a simple form of a skip connection between different search depths.", "source_page_number": 5}

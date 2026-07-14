@@ -1,0 +1,20 @@
+{"question": "In the experiment that combines a memory task with a subsequent visual search task, what event occurs immediately before the search display?", "answer": "500-ms ISI", "source_page_number": 3}
+{"question": "Within a single experimental trial, how many interstimulus intervals occur before the search display appears?", "answer": "Two", "source_page_number": 3}
+{"question": "In the visual search task paired with a change-detection memory test, which search condition produced the slowest mean reaction time?", "answer": "SP-uncued", "source_page_number": 3}
+{"question": "In the visual search task paired with a change-detection memory test, approximately how much slower was the SP-uncued condition than the singleton-absent condition?", "answer": "About 49 ms", "source_page_number": 3}
+{"question": "In the continuous colour recall task without visual search, which memory condition showed the higher probability of target report (pt)?", "answer": "Cued", "source_page_number": 4}
+{"question": "In the continuous colour recall task without visual search, which memory condition showed a larger probability of random guessing (pr)?", "answer": "Uncued", "source_page_number": 4}
+{"question": "In the continuous colour recall task without visual search, did memory precision (s) differ substantially between cued and uncued conditions?", "answer": "No", "source_page_number": 4}
+{"question": "In the continuous colour recall task without visual search, which memory condition produced the taller concentration of responses around zero colour error?", "answer": "Cued", "source_page_number": 4}
+{"question": "Which memory condition showed the higher probability of target report (pt) after visual search was added to the experiment?", "answer": "Cued", "source_page_number": 6}
+{"question": "After adding the visual search task, did memory precision (s) differ substantially between cued and uncued conditions?", "answer": "No", "source_page_number": 6}
+{"question": "Across all trials in the combined visual-search experiment, which search condition produced the slowest reaction time?", "answer": "SP-uncued", "source_page_number": 6}
+{"question": "When analysis was limited to trials with accurate uncued colour memory, which search condition produced the slowest reaction time?", "answer": "SP-no-match", "source_page_number": 6}
+{"question": "What relationship was observed between uncued colour memory error and visual search reaction time?", "answer": "No correlation", "source_page_number": 6}
+{"question": "Which memory condition showed the higher probability of distractor report (pd) after the visual search task was introduced?", "answer": "Uncued", "source_page_number": 6}
+{"question": "Which memory condition showed the lower probability of target report (pt) after the visual search task was introduced?", "answer": "Uncued", "source_page_number": 6}
+{"question": "In the continuous colour recall procedure without visual search, what appears after the 500-ms interval following the cue?", "answer": "The memory test with a colour wheel", "source_page_number": 4}
+{"question": "After visual search was added to the continuous colour recall task, which memory condition had a slightly larger memory precision parameter (s)?", "answer": "Uncued", "source_page_number": 6}
+{"question": "In the continuous colour recall mixture-model estimates without visual search, which parameter showed the largest difference between cued and uncued conditions?", "answer": "pt", "source_page_number": 4}
+{"question": "Which parameter remained nearly identical between cued and uncued conditions after the visual search task was introduced?", "answer": "s", "source_page_number": 6}
+{"question": "In the procedure combining visual search with a memory task, which task occurs between the cue interval and the memory test?", "answer": "Visual search", "source_page_number": 3}

@@ -1,0 +1,20 @@
+{"question": "In the workflow that analyzes serial FFPE tissue sections with three complementary technologies, which technology uses a microscopy-based readout?", "answer": "Xenium", "source_page_number": 2}
+{"question": "In the integrated FFPE tissue workflow, which technology produces Visium clusters after alignment to a capture array?", "answer": "Visium CytAssist", "source_page_number": 2}
+{"question": "In the integrated FFPE tissue workflow, what staining output is shown after the Xenium fluorescent detection and decoding step?", "answer": "Post-Xenium IF and H&E", "source_page_number": 2}
+{"question": "In the single-cell and spatial profiling of the breast cancer sample, how many unsupervised clusters are shown in the scFFPE-seq projection?", "answer": "17", "source_page_number": 3}
+{"question": "In the spatial transcriptomics profiling of the breast cancer sample, how many Visium clusters are shown?", "answer": "17", "source_page_number": 3}
+{"question": "Which marker gene map is labeled as corresponding to adipocytes in the breast cancer spatial expression panel?", "answer": "FABP4", "source_page_number": 3}
+{"question": "Which marker gene map is labeled as corresponding to invasive tumor regions in the breast cancer spatial expression panel?", "answer": "CDH2", "source_page_number": 3}
+{"question": "In the Xenium panel showing selected genes for major cell types, which gene pair marks myoepithelial cells?", "answer": "ACTA2 and KRT15", "source_page_number": 5}
+{"question": "In the Xenium transcript-per-cell histogram, what is the median number of transcripts per cell?", "answer": "166", "source_page_number": 5}
+{"question": "When comparing detected genes per cell between scFFPE-seq downsampled to the Xenium panel and Xenium, which technology shows the larger distribution?", "answer": "Xenium", "source_page_number": 5}
+{"question": "In the tumor-region comparison, which selected ROI contains the largest invasive tumor region?", "answer": "Invasive ROI", "source_page_number": 6}
+{"question": "In the tumor-region cell type composition comparison, which ROI lacks both ACTA2+ and KRT15+ myoepithelial cell populations?", "answer": "Invasive ROI", "source_page_number": 6}
+{"question": "In the tumor-region validation images, which ROI shows the strongest invasive signal?", "answer": "Invasive ROI", "source_page_number": 6}
+{"question": "In the tumor-region validation images, which myoepithelial marker is prominent around the DCIS #2 ROI?", "answer": "ACTA2+ myoepithelial", "source_page_number": 6}
+{"question": "In the receptor-expression spatial panel, which receptor marker is shown in magenta?", "answer": "PGR", "source_page_number": 8}
+{"question": "In the triple-receptor-positive region, which receptor marker is shown together with ERBB2 and ESR1?", "answer": "PGR", "source_page_number": 8}
+{"question": "In the triple-positive receptor analysis, which technology shows only about 30 PGR-positive cells that do not coexpress ERBB2 or ESR1?", "answer": "Chromium scFFPE-seq", "source_page_number": 8}
+{"question": "In the boundary-cell analysis, which cell population is highlighted in red between tumor and myoepithelial populations?", "answer": "Boundary cells", "source_page_number": 9}
+{"question": "In the boundary-cell UMAP, which two broad cell populations flank the red boundary-cell group?", "answer": "Tumor and myoepithelial cells", "source_page_number": 9}
+{"question": "In the violin plots comparing tumor, myoepithelial, and boundary cells, which group shows the highest ABCC11 expression?", "answer": "Boundary cells", "source_page_number": 9}
