@@ -12,6 +12,7 @@ Pipeline 4 Stages:
 각 단계의 출력이 이미 존재하면 자동으로 건너뜁니다.
 
 Usage:
+    python construct.py                                      # data/raw 아래의 모든 corpus 처리
     python -m src.construction <pdf_directory>            # 디렉토리 내 모든 PDF를 하나의 corpus로 처리
 """
 
@@ -63,7 +64,11 @@ def main() -> None:
     )
     parser.add_argument(
         "input_dir",
-        help="Directory whose PDFs should be treated as one corpus.",
+        nargs="?",
+        help=(
+            "Directory whose PDFs should be treated as one corpus. "
+            "If omitted, process every PDF-containing directory under data/raw."
+        ),
     )
     args = parser.parse_args()
 
@@ -71,23 +76,31 @@ def main() -> None:
     # 이미 시스템 환경변수에 설정된 값은 덮어쓰지 않습니다.
     load_dotenv(PROJECT_ROOT / ".env")
 
-    input_dir = _resolve_input_dir(args.input_dir)
-    if not input_dir.exists():
-        print(f"ERROR: Directory not found: {input_dir}", file=sys.stderr)
-        sys.exit(1)
-    if not input_dir.is_dir():
-        print(
-            f"ERROR: Expected a directory containing PDFs: {input_dir}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    if args.input_dir is None:
+        input_dirs = _discover_input_dirs(PROJECT_ROOT / "data" / "raw")
+        if not input_dirs:
+            print("ERROR: No PDF files found under data/raw", file=sys.stderr)
+            sys.exit(1)
+    else:
+        input_dir = _resolve_input_dir(args.input_dir)
+        if not input_dir.exists():
+            print(f"ERROR: Directory not found: {input_dir}", file=sys.stderr)
+            sys.exit(1)
+        if not input_dir.is_dir():
+            print(
+                f"ERROR: Expected a directory containing PDFs: {input_dir}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if not _collect_pdfs(input_dir):
+            print(f"ERROR: No PDF files found in {input_dir}", file=sys.stderr)
+            sys.exit(1)
+        input_dirs = [input_dir]
 
-    # 입력 디렉토리 바로 아래의 .pdf 파일을 찾습니다.
-    pdf_files = _collect_pdfs(input_dir)
-    if not pdf_files:
-        print(f"ERROR: No PDF files found in {input_dir}", file=sys.stderr)
-        sys.exit(1)
-    pipeline_run = _make_pipeline_run(input_dir, pdf_files)
+    pipeline_runs = [
+        _make_pipeline_run(input_dir, _collect_pdfs(input_dir))
+        for input_dir in input_dirs
+    ]
 
     from src.construction.vdb import EMBEDDING_MODEL
     from src.tools.config import evidence_vlm_model, hypergraph_llm_model
@@ -99,9 +112,8 @@ def main() -> None:
     print("=" * 70)
     print("  Dual-Structure Multimodal HyperGraph RAG Pipeline")
     print("=" * 70)
-    print(f"  Input dir:      {input_dir}")
-    print(f"  PDFs found:     {len(pdf_files)}")
-    print(f"  Corpus ID:      {pipeline_run.corpus_id}")
+    print(f"  Corpora found:  {len(pipeline_runs)}")
+    print(f"  PDFs found:     {sum(len(run.pdf_files) for run in pipeline_runs)}")
     print(f"  HyperGraph LLM: {hypergraph_model}")
     print(f"  Evidence/VLM:   {evidence_model}")
     print(f"  Embedding:      {EMBEDDING_MODEL} (fixed)")
@@ -109,20 +121,27 @@ def main() -> None:
 
     all_start = time.time()
 
-    result = _process_corpus_pipeline(
-        pipeline_run=pipeline_run,
-    )
+    results = []
+    for index, pipeline_run in enumerate(pipeline_runs, start=1):
+        print(f"\n[{index}/{len(pipeline_runs)}] Corpus {pipeline_run.corpus_id}")
+        print(f"  Input dir: {pipeline_run.input_dir}")
+        print(f"  PDFs:      {len(pipeline_run.pdf_files)}")
+        results.append(_process_corpus_pipeline(pipeline_run=pipeline_run))
 
     # ── 최종 요약 출력 ──
     total_time = time.time() - all_start
     print("\n" + "=" * 70)
-    status = "✓" if result["success"] else "✗"
+    succeeded = sum(result["success"] for result in results)
+    failed = len(results) - succeeded
     print(
-        f"  {status} Corpus {pipeline_run.corpus_id}: "
-        f"{len(pdf_files)} PDF(s) processed in {total_time:.1f}s ({total_time / 60:.1f}min)"
+        f"  Completed {succeeded}/{len(results)} corpus/corpora in "
+        f"{total_time:.1f}s ({total_time / 60:.1f}min); {failed} failed"
     )
-    if result.get("error"):
-        print(f"  Error: {result['error']}")
+    for result in results:
+        status = "✓" if result["success"] else "✗"
+        print(f"  {status} {result['corpus_id']}: {result['time']:.1f}s")
+        if result.get("error"):
+            print(f"    Error: {result['error']}")
     print("=" * 70)
 
 
@@ -136,6 +155,17 @@ def _collect_pdfs(input_path: Path) -> List[Path]:
     from src.construction.parsing.io import collect_pdfs
 
     return collect_pdfs(input_path)
+
+
+def _discover_input_dirs(raw_root: Path) -> List[Path]:
+    """data/raw 아래에서 PDF가 직접 들어 있는 모든 디렉토리를 찾습니다."""
+    if not raw_root.is_dir():
+        return []
+    return sorted(
+        directory.resolve()
+        for directory in (raw_root, *raw_root.rglob("*"))
+        if directory.is_dir() and _collect_pdfs(directory)
+    )
 
 
 def _resolve_input_dir(value: str | Path) -> Path:
